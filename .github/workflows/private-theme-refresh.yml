@@ -1,0 +1,107 @@
+name: Private theme financial refresh
+on:
+  workflow_dispatch:
+    inputs:
+      engine:
+        description: Scraping engine
+        type: choice
+        options:
+          - history
+          - premium
+          - recycling
+          - pre-ipo
+          - pre-ipo-public
+        required: true
+      themes:
+        description: Comma-separated themes (blank means all)
+        type: string
+        default: ''
+permissions:
+  contents: read
+concurrency:
+  group: private-data-refresh
+  cancel-in-progress: false
+jobs:
+  collect:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: scraper
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install dependencies
+        env:
+          ENGINE: ${{ inputs.engine }}
+        run: |
+          case "$ENGINE" in
+            history) ;;
+            premium) python -m pip install playwright && python -m playwright install --with-deps chromium ;;
+            recycling) python -m pip install beautifulsoup4 ;;
+            pre-ipo) python -m pip install lxml ;;
+            pre-ipo-public) python -m pip install requests pdfplumber lxml ddgs ;;
+            *) exit 1 ;;
+          esac
+      - name: Checkout private repository
+        id: checkout_private
+        uses: actions/checkout@v4
+        with:
+          repository: IgnitedMinds-Team/stockanalysis
+          ref: main
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          persist-credentials: false
+          path: private-data
+          sparse-checkout: data
+      - name: Execute scraper
+        id: scrape
+        working-directory: private-data
+        env:
+          ENGINE: ${{ inputs.engine }}
+          REFRESH_THEMES: ${{ inputs.themes }}
+          SCREENER_PLAYWRIGHT_STATE_B64: ${{ secrets.SCREENER_PLAYWRIGHT_STATE_B64 }}
+          SCREENER_AUTOMATION_AUTHORIZED: ${{ vars.SCREENER_AUTOMATION_AUTHORIZED }}
+        run: |
+          mkdir -p scripts
+          cp ../scraper/scripts/*.py scripts/
+          case "$ENGINE" in
+            history) script=refresh-all-financials.py ;;
+            premium) script=refresh-premium-playwright.py ;;
+            recycling) script=refresh-recycling.py ;;
+            pre-ipo) script=pre_ipo_financials.py ;;
+            pre-ipo-public) script=pre_ipo_public_financials.py ;;
+            *) exit 1 ;;
+          esac
+          if ! timeout 330m python "scripts/$script" >/dev/null 2>&1; then
+            echo "Scraper did not complete successfully. Private data has not been published."
+            exit 1
+          fi
+      - name: Save results to private repository
+        if: steps.scrape.outcome == 'success'
+        working-directory: private-data
+        env:
+          PRIVATE_REPO_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          ENGINE: ${{ inputs.engine }}
+        run: |
+          set +x
+          case "$ENGINE" in
+            history) git add original-screener-stocks.json data/investments-2026-10-16.json data/financial-refresh-status.json ;;
+            premium) git add original-screener-stocks.json data/investments-2026-10-16.json data/premium-ratio-refresh-status.json ;;
+            recycling) git add original-screener-stocks.json data/investments-2026-10-16.json data/recycling-refresh-status.json ;;
+            pre-ipo) git add data/pre-ipo-financials.json ;;
+            pre-ipo-public) git add data/pre-ipo-public-financials.json ;;
+            *) exit 1 ;;
+          esac
+          if git diff --cached --quiet; then echo "No data changes."; exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -qm "Refresh financial data" >/dev/null 2>&1
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0=http.https://github.com/.extraheader
+          export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$PRIVATE_REPO_TOKEN" | base64 -w0)"
+          echo "::add-mask::${GIT_CONFIG_VALUE_0#AUTHORIZATION: basic }"
+          git push origin HEAD:main >/dev/null 2>&1 || { echo "Private push failed; no data was published publicly."; exit 1; }
+          echo "Private data update completed."
