@@ -1,0 +1,34 @@
+name: Validate private repository connection
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/validate-private-connection.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify token access without downloading private data
+        env:
+          GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+        run: |
+          set +x
+          test -n "$GH_TOKEN" || { echo "PRIVATE_REPO_TOKEN is missing"; exit 1; }
+          gh api repos/IgnitedMinds-Team/stockanalysis --jq '.private == true' 2>/dev/null | grep -qx true
+          gh api repos/IgnitedMinds-Team/stockanalysis/git/ref/heads/main >/dev/null 2>&1
+          echo "Private repository read access verified."
+      - name: Verify write access with dry-run push
+        env:
+          GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+        run: |
+          set +x
+          gh auth setup-git >/dev/null 2>&1
+          git init -q verify
+          cd verify
+          git remote add origin https://github.com/IgnitedMinds-Team/stockanalysis.git
+          git fetch --depth=1 origin main >/dev/null 2>&1
+          git push --dry-run origin FETCH_HEAD:refs/heads/main >/dev/null 2>&1 || { echo "Private push permission check failed"; exit 1; }
+          echo "Dry-run push accepted; no private repository changes made."
