@@ -55,7 +55,7 @@ jobs:
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           persist-credentials: false
           path: private-data
-          sparse-checkout: data
+          fetch-depth: 1
       - name: Validate required private inputs
         working-directory: private-data
         run: |
@@ -93,6 +93,12 @@ jobs:
           ENGINE: ${{ inputs.engine }}
         run: |
           set +x
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0=http.https://github.com/.extraheader
+          export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$PRIVATE_REPO_TOKEN" | base64 -w0)"
+          echo "::add-mask::${GIT_CONFIG_VALUE_0#AUTHORIZATION: basic }"
+          git config --global --add safe.directory "$PWD"
+          echo "Preparing private repository update."
           case "$ENGINE" in
             history) git add original-screener-stocks.json data/investments-2026-10-16.json data/financial-refresh-status.json ;;
             premium) git add original-screener-stocks.json data/investments-2026-10-16.json data/premium-ratio-refresh-status.json ;;
@@ -104,10 +110,7 @@ jobs:
           if git diff --cached --quiet; then echo "No data changes."; exit 0; fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git commit -qm "Refresh financial data" >/dev/null 2>&1
-          export GIT_CONFIG_COUNT=1
-          export GIT_CONFIG_KEY_0=http.https://github.com/.extraheader
-          export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$PRIVATE_REPO_TOKEN" | base64 -w0)"
-          echo "::add-mask::${GIT_CONFIG_VALUE_0#AUTHORIZATION: basic }"
+          git commit -qm "Refresh financial data" >/dev/null 2>&1 || { echo "Private commit failed."; exit 1; }
+          echo "Private commit prepared."
           git push origin HEAD:main >/dev/null 2>&1 || { echo "Private push failed; no data was published publicly."; exit 1; }
           echo "Private data update completed."
