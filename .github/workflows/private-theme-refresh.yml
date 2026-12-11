@@ -56,13 +56,19 @@ jobs:
           persist-credentials: false
           path: private-data
           sparse-checkout: data
+      - name: Validate required private inputs
+        working-directory: private-data
+        run: |
+          test -f original-screener-stocks.json
+          test -f data/investments-2026-10-16.json
+          test -f index.html
       - name: Execute scraper
         id: scrape
         working-directory: private-data
         env:
           ENGINE: ${{ inputs.engine }}
           REFRESH_THEMES: ${{ inputs.themes }}
-          SCREENER_PLAYWRIGHT_STATE_B64: ${{ secrets.SCREENER_PLAYWRIGHT_STATE_B64 }}
+          SCREENER_PLAYWRIGHT_STATE_B64: ${{ inputs.engine == 'premium' && secrets.SCREENER_PLAYWRIGHT_STATE_B64 || '' }}
           SCREENER_AUTOMATION_AUTHORIZED: ${{ vars.SCREENER_AUTOMATION_AUTHORIZED }}
         run: |
           mkdir -p scripts
