@@ -1,0 +1,100 @@
+"""Run a scraper with strictly allowlisted public progress and private diagnostics."""
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+PATTERNS = {
+    "premium": re.compile(r"^Premium (\d+) / (\d+) "),
+    "history": re.compile(r"^History (\d+) / (\d+) "),
+    "pre-ipo": re.compile(r"^(\d+)/(\d+) "),
+    "pre-ipo-public": re.compile(r"^(\d+)/(\d+) "),
+    "market-cap": re.compile(r"^(\d+)/(\d+) "),
+}
+EVENT = re.compile(r"^SAFE_PROGRESS (\d+) (\d+) (\d+) (\d+) (\d+) (\d+) (\d+)$")
+
+
+def public_event(line, engine):
+    """Return only numeric counts, never arbitrary input or company text."""
+    m = EVENT.fullmatch(line.strip())
+    if m:
+        processed, total, success, partial, failed, cached, ratios = map(int, m.groups())
+        if 0 <= processed <= total <= 1000000 and success + partial + failed + cached == processed and 0 <= ratios <= 3 * processed:
+            return processed, total, success, partial, failed, cached, ratios
+    return None
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--engine", required=True, choices=["premium", "history", "recycling", "pre-ipo", "pre-ipo-public", "market-cap"])
+    parser.add_argument("--log", required=True)
+    parser.add_argument("script")
+    args = parser.parse_args()
+    start = time.monotonic()
+    last = start
+    counts = None
+    lock = threading.Lock()
+    finished = threading.Event()
+
+    def elapsed():
+        return int(time.monotonic() - start)
+
+    def heartbeat():
+        while not finished.wait(30):
+            with lock:
+                p = f"{counts[0]}/{counts[1]}" if counts else "not yet reported"
+                print(f"Heartbeat: scraper process active | elapsed {elapsed()}s | processed {p} | last progress {int(time.monotonic()-last)}s ago", flush=True)
+
+    thread = threading.Thread(target=heartbeat, daemon=True)
+    thread.start()
+    env = os.environ.copy()
+    env["PYTHONUNBUFFERED"] = "1"
+    path = Path(args.log)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as private:
+            with subprocess.Popen([sys.executable, "-u", args.script], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", env=env, bufsize=1) as proc:
+                for line in proc.stdout:
+                    # Store structured company details only, not arbitrary tracebacks,
+                    # raw HTTP responses, session cookies or environment dumps.
+                    if line.startswith("PRIVATE_PROGRESS "):
+                        try:
+                            event = json.loads(line[len("PRIVATE_PROGRESS "):])
+                            if isinstance(event, dict):
+                                safe = {k: event[k] for k in ("company", "status", "metrics", "reason") if k in event}
+                                private.write(json.dumps(safe, ensure_ascii=False) + "\n")
+                                private.flush()
+                        except (ValueError, TypeError):
+                            pass
+                    event = public_event(line, args.engine)
+                    if event:
+                        p, n, ok, partial, bad, cached, ratios = event
+                        with lock:
+                            counts = (p, n)
+                            last = time.monotonic()
+                            pct = 100*p/n if n else 100
+                            print(f"Progress {p}/{n} ({pct:.1f}%) | successful {ok} | partial {partial} | failed {bad} | cached {cached} | ratios {ratios} | elapsed {elapsed()}s", flush=True)
+                    else:
+                        m = PATTERNS.get(args.engine)
+                        match = m.match(line) if m else None
+                        if match and args.engine not in ("premium", "history"):
+                            p, n = map(int, match.groups())
+                            if 0 <= p <= n <= 1000000:
+                                with lock:
+                                    counts = (p, n)
+                                    last = time.monotonic()
+                                    print(f"Progress {p}/{n} ({100*p/n if n else 100:.1f}%) | elapsed {elapsed()}s", flush=True)
+                return proc.wait()
+    finally:
+        finished.set()
+        thread.join(timeout=1)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
