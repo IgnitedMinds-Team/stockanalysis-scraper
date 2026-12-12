@@ -25,16 +25,20 @@ def load_exchange_map():
         saved = json.loads(cache.read_text())
         mapping = saved.get("mapping", {})
         try:
-            if (datetime.date.today()-datetime.date.fromisoformat(saved["checked"])).days < 7:
+            if (datetime.date.today()-datetime.date.fromisoformat(saved["checked"])).days < 7 and sum(bool(x.get("bse")) for x in mapping.values()) >= 500:
                 return mapping
         except (KeyError, ValueError):
             pass
     sources = [
         ("nse", "https://nsearchives.nseindia.com/content/equities/EQUITY_L.csv"),
         ("bse", "https://developer.paytmmoney.com/data/v1/scrips/bse_security_master.csv"),
+        ("bse", "https://images.dhan.co/api-data/api-scrip-master-detailed.csv"),
     ]
     refreshed = False
+    loaded = set()
     for exchange, url in sources:
+        if exchange in loaded:
+            continue
         try:
             response = SESSION.get(url, timeout=(10,60))
             response.raise_for_status()
@@ -42,8 +46,10 @@ def load_exchange_map():
             found = {}
             for raw in rows:
                 row = {re.sub(r"[^a-z0-9]", "", k.lower()): str(v or "").strip() for k,v in raw.items() if k}
-                isin = next((row[k].upper() for k in ("isin","isinnumber","isinno","isincode") if row.get(k)), "")
-                keys = ("symbol","tradingsymbol") if exchange=="nse" else ("scripcode","securitycode","securityid","scripid","exchangeinstrumentid")
+                if "images.dhan.co" in url and (row.get("exchid",row.get("semexmexchid","")).upper()!="BSE" or row.get("segment",row.get("semsegment","")).upper()!="E"):
+                    continue
+                isin = next((row[k].upper() for k in ("isin","isinnumber","isinno","isincode","pisin") if row.get(k)), "")
+                keys = ("symbol","tradingsymbol") if exchange=="nse" else ("scripcode","securitycode","securityid","scripid","exchangeinstrumentid","semsmstsecurityid","psymbol","token")
                 code = next((row[k] for k in keys if row.get(k) and (exchange=="nse" or re.fullmatch(r"[0-9]{6}",row[k]))), "")
                 if not re.fullmatch(r"INE[A-Z0-9]{9}",isin) or not code or not re.fullmatch(r"[A-Za-z0-9&_-]+",code):
                     continue
@@ -55,6 +61,7 @@ def load_exchange_map():
                 if len(codes)==1:
                     mapping.setdefault(isin,{})[exchange]=next(iter(codes))
             refreshed = True
+            loaded.add(exchange)
             print("SAFE_MASTER "+exchange+" "+str(len(found)),flush=True)
         except (requests.RequestException,ValueError,UnicodeError,csv.Error):
             print("SAFE_MASTER_UNAVAILABLE "+exchange,flush=True)
@@ -62,6 +69,8 @@ def load_exchange_map():
         temp=cache.with_suffix(".tmp")
         temp.write_text(json.dumps({"checked":datetime.date.today().isoformat(),"mapping":mapping},separators=(",",":")))
         temp.replace(cache)
+    if sum(bool(x.get("bse")) for x in mapping.values()) < 500:
+        raise SystemExit("BSE mapping unavailable: refusing to continue blind small-cap scraping")
     return mapping
 
 EXCHANGE_MAP = {}
