@@ -55,7 +55,7 @@ jobs:
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           persist-credentials: false
           path: private-data
-          fetch-depth: 1
+          fetch-depth: 0
       - name: Validate required private inputs
         working-directory: private-data
         run: |
@@ -171,5 +171,39 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git commit -qm "Refresh financial data" >/dev/null 2>&1 || { echo "Private commit failed."; exit 1; }
           echo "Private commit prepared."
-          git push origin HEAD:main >/dev/null 2>&1 || { echo "Private push failed; no data was published publicly."; exit 1; }
+          # Other private workflows may commit while scraping is in progress.
+          # Rebase only the generated commit; never force-push or overwrite conflicts.
+          push_log=$(mktemp)
+          trap 'rm -f "$push_log"' EXIT
+          for attempt in 1 2 3 4 5; do
+            if ! git fetch origin main >"$push_log" 2>&1; then
+              echo "Private fetch failed; verify token permissions and connectivity."
+              exit 1
+            fi
+            base=$(git rev-parse HEAD^)
+            latest=$(git rev-parse FETCH_HEAD)
+            if [ "$base" != "$latest" ]; then
+              echo "Private branch advanced during scraping; rebasing generated update."
+              if ! git rebase --onto "$latest" "$base" HEAD >"$push_log" 2>&1; then
+                git rebase --abort >/dev/null 2>&1 || true
+                echo "Private data conflict; refusing to overwrite concurrent changes."
+                exit 1
+              fi
+            fi
+            if git push origin HEAD:main >"$push_log" 2>&1; then
+              echo "Private push successful."
+              break
+            fi
+            if grep -Eqi 'non-fast-forward|fetch first|stale info|failed to update ref|cannot lock ref' "$push_log"; then
+              if [ "$attempt" -eq 5 ]; then echo "Private branch kept changing; retry limit reached."; exit 1; fi
+              echo "Concurrent private update detected; retrying safely."
+              sleep "$((attempt * 3))"
+            elif grep -Eqi '403|permission|denied|authentication|401|protected branch|repository not found' "$push_log"; then
+              echo "Private push denied; check token Contents write permission or branch rules."
+              exit 1
+            else
+              echo "Private push failed for an unclassified reason; raw diagnostics suppressed."
+              exit 1
+            fi
+          done
           echo "Private data update completed."
