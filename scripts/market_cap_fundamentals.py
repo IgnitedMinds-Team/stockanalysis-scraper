@@ -1,5 +1,7 @@
 """Collect public Screener financial tables for the AMFI small-cap roster."""
 import datetime
+import csv
+import io
 import json
 import os
 import re
@@ -15,11 +17,60 @@ root = Path(__file__).resolve().parents[1] / "market-cap"
 SESSION = requests.Session()
 SESSION.headers.update({"User-Agent": "EquiSight financial research/1.0"})
 
+def load_exchange_map():
+    """Fetch one security-master snapshot per exchange, never per company."""
+    mapping = {}
+    cache = root / "exchange-identity-map.json"
+    if cache.exists():
+        saved = json.loads(cache.read_text())
+        mapping = saved.get("mapping", {})
+        try:
+            if (datetime.date.today()-datetime.date.fromisoformat(saved["checked"])).days < 7:
+                return mapping
+        except (KeyError, ValueError):
+            pass
+    sources = [
+        ("nse", "https://nsearchives.nseindia.com/content/equities/EQUITY_L.csv"),
+        ("bse", "https://developer.paytmmoney.com/data/v1/scrips/bse_security_master.csv"),
+    ]
+    refreshed = False
+    for exchange, url in sources:
+        try:
+            response = SESSION.get(url, timeout=(10,60))
+            response.raise_for_status()
+            rows = csv.DictReader(io.StringIO(response.content.decode("utf-8-sig")))
+            found = {}
+            for raw in rows:
+                row = {re.sub(r"[^a-z0-9]", "", k.lower()): str(v or "").strip() for k,v in raw.items() if k}
+                isin = next((row[k].upper() for k in ("isin","isinnumber","isinno","isincode") if row.get(k)), "")
+                keys = ("symbol","tradingsymbol") if exchange=="nse" else ("scripcode","securitycode","securityid","scripid","exchangeinstrumentid")
+                code = next((row[k] for k in keys if row.get(k) and (exchange=="nse" or re.fullmatch(r"[0-9]{6}",row[k]))), "")
+                if not re.fullmatch(r"INE[A-Z0-9]{9}",isin) or not code or not re.fullmatch(r"[A-Za-z0-9&_-]+",code):
+                    continue
+                found.setdefault(isin,set()).add(code)
+            # Refuse unexpected schemas or incomplete snapshots.
+            if len(found)<500:
+                raise ValueError("Security master schema or coverage invalid")
+            for isin, codes in found.items():
+                if len(codes)==1:
+                    mapping.setdefault(isin,{})[exchange]=next(iter(codes))
+            refreshed = True
+            print("SAFE_MASTER "+exchange+" "+str(len(found)),flush=True)
+        except (requests.RequestException,ValueError,UnicodeError,csv.Error):
+            print("SAFE_MASTER_UNAVAILABLE "+exchange,flush=True)
+    if refreshed:
+        temp=cache.with_suffix(".tmp")
+        temp.write_text(json.dumps({"checked":datetime.date.today().isoformat(),"mapping":mapping},separators=(",",":")))
+        temp.replace(cache)
+    return mapping
+
+EXCHANGE_MAP = {}
+
 def normalized_name(value):
     value = re.sub(r"[^a-z0-9]+", " ", str(value).lower()).strip()
     return re.sub(r"\s+(limited|ltd)$", "", value).strip()
 
-def verified_identity(doc, row):
+def verified_identity(doc, row, expected=None):
     symbol = str(row[3]).strip().upper()
     links = doc.xpath("//a[@href]/@href")
     for link in links:
@@ -29,7 +80,7 @@ def verified_identity(doc, row):
             continue
         parts = {p.upper() for p in unquote(parsed.path).strip("/").split("/")}
         query = {v.upper() for k, values in parse_qs(parsed.query).items() if k.lower() in ("symbol","scripcode","scrip_code") for v in values}
-        if symbol in parts | query:
+        if ({symbol} | ({expected.upper()} if expected else set())) & (parts | query):
             return "exchange_symbol"
     # BSE links frequently contain a numeric security code, not the roster symbol.
     # Require exact normalized company name AND explicitly displayed matching ISIN.
@@ -55,19 +106,21 @@ def collect(row):
     symbol = str(row[3])
     if not symbol:
         return {"status": "No exchange symbol"}
-    for suffix in ("consolidated/", ""):
-        url = "https://www.screener.in/company/" + quote(symbol, safe="") + "/" + suffix
+    mapped = EXCHANGE_MAP.get(str(row[2]).upper(), {})
+    candidates = list(dict.fromkeys(v for v in (mapped.get("nse"), mapped.get("bse"), symbol) if v))
+    for identifier, suffix in ((identifier,suffix) for identifier in candidates for suffix in ("consolidated/", "")):
+        url = "https://www.screener.in/company/" + quote(identifier, safe="") + "/" + suffix
         try:
             doc, source = fetch_page(url)
         except HTTPError as exc:
             if exc.code == 404:
                 continue
             raise
-        proof = verified_identity(doc, row)
+        proof = verified_identity(doc, row, identifier if identifier in mapped.values() else None)
         if not proof:
             # A returned page for a different identity is not evidence of a match.
             # Avoid a redundant standalone request when the provider resolved it to the same company.
-            return {"status":"No verified Screener match", "reason":"identity_not_verified"}
+            continue
         ratios = {}
         for li in doc.xpath("//*[@id='top-ratios']/li"):
             name = li.xpath("./span[1]")
@@ -85,7 +138,7 @@ def collect(row):
                 tables[section.get("id")] = grids
         if tables or ratios:
             return dict(status="Available", identity_proof=proof, source=source, basis="Consolidated" if "/consolidated/" in urlsplit(source).path else "Standalone", ratios=ratios, tables=tables)
-    return {"status":"No verified Screener match"}
+    return {"status":"No verified Screener match", "reason":"identity_not_verified_or_page_missing"}
 
 def collect_with_backoff(row):
     from email.utils import parsedate_to_datetime
@@ -110,6 +163,8 @@ def collect_with_backoff(row):
             time.sleep(delay)
 
 def main():
+    global EXCHANGE_MAP
+    EXCHANGE_MAP = load_exchange_map()
     universe = json.loads((root / "universe.json").read_text())
     limit = int(os.getenv("CAP_LIMIT", "100"))
     start = int(os.getenv("CAP_OFFSET", "0"))
