@@ -2,6 +2,15 @@ name: Private market-cap refresh
 on:
   workflow_dispatch:
     inputs:
+      mode:
+        description: Select unprocessed companies or retry unmatched companies
+        type: choice
+        options:
+          - missing
+          - retry
+          - range
+        default: missing
+        required: true
       offset:
         description: Zero-based small-cap offset
         required: true
@@ -18,7 +27,7 @@ concurrency:
 jobs:
   collect:
     if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 350
     steps:
       - uses: actions/checkout@v4
@@ -48,13 +57,18 @@ jobs:
       - name: Collect financial tables without public data logs
         working-directory: private-data
         env:
+          CAP_MODE: ${{ inputs.mode }}
           CAP_OFFSET: ${{ inputs.offset }}
           CAP_LIMIT: ${{ inputs.count }}
           CAP_FIRST: ${{ inputs.count }}
         run: |
           mkdir -p scripts
-          cp ../scraper/scripts/market_cap_fundamentals.py scripts/
-          timeout 330m python scripts/market_cap_fundamentals.py > /dev/null 2>&1
+          cp ../scraper/scripts/{market_cap_fundamentals,safe_progress}.py scripts/
+          umask 077
+          mkdir -p data/scraper-diagnostics
+          log=$(mktemp)
+          trap 'rm -f "$log"' EXIT
+          timeout 330m python scripts/safe_progress.py --engine market-cap --log "data/scraper-diagnostics/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-market-cap.jsonl" --error-log "$log" scripts/market_cap_fundamentals.py
       - name: Publish completed records to private repository
         if: ${{ !cancelled() && steps.checkout_private.outcome == 'success' }}
         working-directory: private-data
@@ -70,6 +84,8 @@ jobs:
           echo "Preparing private repository update."
           python -c "import glob,json,os; json.dump(sorted(os.path.basename(p) for p in glob.glob('market-cap/financials-*.json')),open('market-cap/index.json','w'))"
           git add market-cap/
+          diagnostic="data/scraper-diagnostics/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-market-cap.jsonl"
+          if [ -s "$diagnostic" ]; then git add -- "$diagnostic"; fi
           if git diff --cached --quiet; then exit 0; fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
