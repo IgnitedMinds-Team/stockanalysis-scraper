@@ -83,7 +83,7 @@ jobs:
           python - <<'PY'
           import json, os, re
           themes = set(filter(None, os.environ["REFRESH_THEMES"].split(",")))
-          assert themes <= {"AI","Cybersecurity","Recycling","Electronics","Manufacturing PLI","Precision Engineering"}
+          assert themes <= {"AI","Cybersecurity","Recycling","Electronics","Manufacturing PLI","Precision Engineering","Railways"}
           names = json.loads(os.environ["REFRESH_COMPANIES"])
           assert isinstance(names,list) and len(names)<=163 and all(isinstance(n,str) and 0<len(n)<=150 and "\n" not in n and "\r" not in n for n in names)
           assert re.fullmatch(r"[a-zA-Z0-9-]{1,64}",os.environ["REQUEST_ID"])
