@@ -117,6 +117,7 @@ def collect(row):
         return {"status": "No exchange symbol"}
     mapped = EXCHANGE_MAP.get(str(row[2]).upper(), {})
     candidates = list(dict.fromkeys(v for v in (mapped.get("nse"), mapped.get("bse"), symbol) if v))
+    reason = "page_missing"
     for identifier, suffix in ((identifier,suffix) for identifier in candidates for suffix in ("consolidated/", "")):
         url = "https://www.screener.in/company/" + quote(identifier, safe="") + "/" + suffix
         try:
@@ -127,9 +128,12 @@ def collect(row):
             raise
         proof = verified_identity(doc, row, identifier if identifier in mapped.values() else None)
         if not proof:
+            if reason == "page_missing":
+                reason = "identity_not_verified"
             # A returned page for a different identity is not evidence of a match.
             # Avoid a redundant standalone request when the provider resolved it to the same company.
             continue
+        reason = "verified_page_without_financials"
         ratios = {}
         for li in doc.xpath("//*[@id='top-ratios']/li"):
             name = li.xpath("./span[1]")
@@ -147,7 +151,7 @@ def collect(row):
                 tables[section.get("id")] = grids
         if tables or ratios:
             return dict(status="Available", identity_proof=proof, source=source, basis="Consolidated" if "/consolidated/" in urlsplit(source).path else "Standalone", ratios=ratios, tables=tables)
-    return {"status":"No verified Screener match", "reason":"identity_not_verified_or_page_missing"}
+    return {"status":"No verified Screener match", "reason":reason}
 
 def collect_with_backoff(row):
     from email.utils import parsedate_to_datetime
@@ -178,7 +182,7 @@ def main():
     limit = int(os.getenv("CAP_LIMIT", "100"))
     start = int(os.getenv("CAP_OFFSET", "0"))
     mode = os.getenv("CAP_MODE", "missing")
-    if start < 0 or not 1 <= limit <= 800 or mode not in ("missing", "retry", "range"):
+    if start < 0 or not 1 <= limit <= 800 or mode not in ("missing", "retry", "mapped_retry", "range"):
         raise ValueError("Invalid batch configuration")
     rows = [r for r in universe if r[-1] == "Small Cap"]
     existing = {}
@@ -186,8 +190,10 @@ def main():
         existing.update(json.loads(path.read_text()))
     if mode == "missing":
         rows = [r for r in rows if r[2] not in existing]
-    elif mode == "retry":
+    elif mode in ("retry", "mapped_retry"):
         rows = [r for r in rows if r[2] in existing and existing[r[2]].get("status") != "Available"]
+        if mode == "mapped_retry":
+            rows = [r for r in rows if EXCHANGE_MAP.get(r[2].upper())]
     rows = rows[start:start + limit]
     today = datetime.date.today()
     ok = failed = cached = 0
