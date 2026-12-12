@@ -2,14 +2,52 @@
 import datetime
 import json
 import os
+import re
+import requests
 import time
 from pathlib import Path
 from urllib.error import HTTPError
-from urllib.parse import quote, urlsplit, unquote
+from urllib.parse import quote, urlsplit, unquote, parse_qs
 from urllib.request import Request, urlopen
 from lxml import html
 
 root = Path(__file__).resolve().parents[1] / "market-cap"
+SESSION = requests.Session()
+SESSION.headers.update({"User-Agent": "EquiSight financial research/1.0"})
+
+def normalized_name(value):
+    value = re.sub(r"[^a-z0-9]+", " ", str(value).lower()).strip()
+    return re.sub(r"\s+(limited|ltd)$", "", value).strip()
+
+def verified_identity(doc, row):
+    symbol = str(row[3]).strip().upper()
+    links = doc.xpath("//a[@href]/@href")
+    for link in links:
+        parsed = urlsplit(link)
+        host = (parsed.hostname or "").lower()
+        if host not in ("www.nseindia.com", "nseindia.com", "www.bseindia.com", "bseindia.com"):
+            continue
+        parts = {p.upper() for p in unquote(parsed.path).strip("/").split("/")}
+        query = {v.upper() for k, values in parse_qs(parsed.query).items() if k.lower() in ("symbol","scripcode","scrip_code") for v in values}
+        if symbol in parts | query:
+            return "exchange_symbol"
+    # BSE links frequently contain a numeric security code, not the roster symbol.
+    # Require exact normalized company name AND explicitly displayed matching ISIN.
+    headings = doc.xpath("//h1")
+    names = {normalized_name(h.text_content()) for h in headings}
+    isin = str(row[2]).upper()
+    text = " ".join(doc.xpath("//body//text()"))
+    if normalized_name(row[1]) in names and re.search(r"\b" + re.escape(isin) + r"\b", text, re.I):
+        return "name_and_isin"
+    return None
+
+def fetch_page(url):
+    response = SESSION.get(url, timeout=(8,18), allow_redirects=True)
+    if response.status_code >= 400:
+        raise HTTPError(url,response.status_code,"Provider HTTP error",response.headers,None)
+    if urlsplit(response.url).hostname != "www.screener.in" or not urlsplit(response.url).path.startswith("/company/"):
+        raise ValueError("Unexpected provider destination")
+    return html.fromstring(response.content), response.url
 def label(node):
     return " ".join(node.text_content().split())
 
@@ -20,17 +58,16 @@ def collect(row):
     for suffix in ("consolidated/", ""):
         url = "https://www.screener.in/company/" + quote(symbol, safe="") + "/" + suffix
         try:
-            with urlopen(Request(url, headers={"User-Agent": "EquiSight financial research/1.0"}), timeout=18) as response:
-                doc = html.fromstring(response.read())
-                source = response.geturl()
+            doc, source = fetch_page(url)
         except HTTPError as exc:
             if exc.code == 404:
                 continue
             raise
-        links = doc.xpath("//a[contains(@href,'bseindia.com/stock-share-price/') or contains(@href,'nseindia.com/get-quotes/') or contains(@href,'nseindia.com/get-quotes')]/@href")
-        codes = {part.upper() for link in links for part in unquote(link).replace("?symbol=", "/").strip("/").split("/")}
-        if symbol.upper() not in codes:
-            continue
+        proof = verified_identity(doc, row)
+        if not proof:
+            # A returned page for a different identity is not evidence of a match.
+            # Avoid a redundant standalone request when the provider resolved it to the same company.
+            return {"status":"No verified Screener match", "reason":"identity_not_verified"}
         ratios = {}
         for li in doc.xpath("//*[@id='top-ratios']/li"):
             name = li.xpath("./span[1]")
@@ -47,7 +84,7 @@ def collect(row):
             if grids:
                 tables[section.get("id")] = grids
         if tables or ratios:
-            return dict(status="Available", source=source, basis="Consolidated" if "/consolidated/" in urlsplit(source).path else "Standalone", ratios=ratios, tables=tables)
+            return dict(status="Available", identity_proof=proof, source=source, basis="Consolidated" if "/consolidated/" in urlsplit(source).path else "Standalone", ratios=ratios, tables=tables)
     return {"status":"No verified Screener match"}
 
 def collect_with_backoff(row):
@@ -69,7 +106,7 @@ def collect_with_backoff(row):
                     pass
             if delay > 1200:
                 raise
-            print(f"Rate limited; pausing for {delay:.0f} seconds.", flush=True)
+            print(f"SAFE_BACKOFF {int(delay + 0.999)}", flush=True)
             time.sleep(delay)
 
 def main():
@@ -105,8 +142,11 @@ def main():
                 if exc.code in (403, 429):
                     raise SystemExit("Screener paused access: HTTP %s" % exc.code)
                 result = {"status": "Source HTTP %s" % exc.code}
-            except (OSError, ValueError):
-                result = {"status": "Source unavailable"}
+            except requests.exceptions.Timeout:
+                print("SAFE_TIMEOUT", flush=True)
+                result = {"status": "Source unavailable", "reason": "request_timeout"}
+            except (OSError, ValueError, requests.exceptions.RequestException):
+                result = {"status": "Source unavailable", "reason": "network_or_parse_error"}
             data[row[2]] = dict(result, checked=today.isoformat())
             temp = path.with_suffix(".tmp")
             temp.write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")))
@@ -116,7 +156,7 @@ def main():
                 ok += 1
             else:
                 failed += 1
-        print("PRIVATE_PROGRESS " + json.dumps({"company": row[1], "status": status}, ensure_ascii=False), flush=True)
+        print("PRIVATE_PROGRESS " + json.dumps({"company": row[1], "status": status, "reason": result.get("reason", "") if status != "cached" else ""}, ensure_ascii=False), flush=True)
         print("SAFE_PROGRESS", position, len(rows), ok, 0, failed, cached, 0, flush=True)
         if status != "cached":
             time.sleep(6)
