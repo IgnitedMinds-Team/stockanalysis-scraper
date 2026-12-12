@@ -13,7 +13,7 @@ from urllib.parse import quote, urlsplit, unquote, parse_qs
 from urllib.request import Request, urlopen
 from lxml import html
 
-root = Path(__file__).resolve().parents[1] / "market-cap"
+root = Path(os.environ.get("MARKET_CAP_ROOT", str(Path(__file__).resolve().parents[1] / "market-cap"))).resolve()
 SESSION = requests.Session()
 SESSION.headers.update({"User-Agent": "EquiSight financial research/1.0"})
 
