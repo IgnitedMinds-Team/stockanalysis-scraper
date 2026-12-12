@@ -75,6 +75,14 @@ def main():
                                 private.flush()
                         except (ValueError, TypeError):
                             pass
+                    if args.engine == "market-cap":
+                        backoff = re.fullmatch(r"SAFE_BACKOFF (\d{1,4})", line.strip())
+                        if backoff and 1 <= int(backoff.group(1)) <= 1200:
+                            print(f"Provider HTTP 429: pausing for {int(backoff.group(1))} seconds per retry policy.", flush=True)
+                        elif line.strip() == "SAFE_TIMEOUT":
+                            print("Provider request timed out; recording retryable failure.", flush=True)
+                        elif line.strip() in ("Screener paused access: HTTP 403", "Screener paused access: HTTP 429"):
+                            print("Provider denied or rate-limited further requests; stopping safely.", flush=True)
                     event = public_event(line, args.engine)
                     if event:
                         p, n, ok, partial, bad, cached, ratios = event
