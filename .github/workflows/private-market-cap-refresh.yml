@@ -3,10 +3,11 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: Select unprocessed companies or retry unmatched companies
+        description: Use mapped_retry for failures with exchange identifiers
         type: choice
         options:
           - missing
+          - mapped_retry
           - retry
           - range
         default: missing
