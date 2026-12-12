@@ -1,6 +1,8 @@
 name: Unified financial refresh
 run-name: Financial refresh ${{ inputs.request_id || github.run_id }}
 on:
+  schedule:
+    - cron: '17 23 * * *'
   workflow_dispatch:
     inputs:
       request_id:
@@ -95,6 +97,8 @@ jobs:
           REQUEST_ID: ${{ inputs.request_id || github.run_id }}
           HISTORY_WORKERS: '3'
           GITHUB_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          INCREMENTAL_REFRESH: ${{ github.event_name == 'schedule' }}
+          HISTORY_TTL_HOURS: '36'
         run: |
           umask 077
           mkdir -p data/scraper-diagnostics
@@ -111,6 +115,8 @@ jobs:
           SCREENER_PLAYWRIGHT_STATE_B64: ${{ secrets.SCREENER_PLAYWRIGHT_STATE_B64 }}
           SCREENER_AUTOMATION_AUTHORIZED: ${{ vars.SCREENER_AUTOMATION_AUTHORIZED }}
           GITHUB_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          INCREMENTAL_REFRESH: ${{ github.event_name == 'schedule' }}
+          PREMIUM_TTL_HOURS: '36'
         run: |
           umask 077
           log=$(mktemp)
@@ -128,6 +134,8 @@ jobs:
         env:
           REFRESH_THEMES: ${{ inputs.themes || '' }}
           REFRESH_COMPANIES: ${{ inputs.companies || '[]' }}
+          INCREMENTAL_REFRESH: ${{ github.event_name == 'schedule' }}
+          RESEARCH_TTL_HOURS: '12'
         run: |
           timeout 70m node scripts/nightly-stock-ranking-research.mjs >/dev/null 2>&1 || { echo "Research refresh failed."; exit 1; }
           echo "Research refresh complete."
@@ -146,7 +154,7 @@ jobs:
           retry=json.loads(os.environ["REFRESH_COMPANIES"])
           if not h.get("updated",0)+h.get("cached",0) and not (retry and p.get("updated",0)):
               raise SystemExit("No validated refresh results.")
-          result=dict(completed_at_utc=datetime.datetime.now(datetime.timezone.utc).isoformat(),themes=sorted(set(filter(None,os.environ["REFRESH_THEMES"].split(",")))),request_id=os.environ["REQUEST_ID"],company_count=h.get("total",0),history_updated=h.get("updated",0),premium_updated=p.get("updated",0),premium_status=p.get("status","unknown"),premium_errors=len(p.get("errors",[])),mode="retry" if retry else "manual",retry_companies=retry)
+          result=dict(completed_at_utc=datetime.datetime.now(datetime.timezone.utc).isoformat(),themes=sorted(set(filter(None,os.environ["REFRESH_THEMES"].split(",")))),request_id=os.environ["REQUEST_ID"],company_count=h.get("total",0),history_updated=h.get("updated",0),premium_updated=p.get("updated",0),premium_status=p.get("status","unknown"),premium_errors=len(p.get("errors",[])),mode="nightly" if os.environ.get("GITHUB_EVENT_NAME")=="schedule" else ("retry" if retry else "manual"),retry_companies=retry)
           Path("data/refresh-completion.json").write_text(json.dumps(result,indent=2)+"\n")
           PY
       - name: Publish unified results to private repository
