@@ -97,9 +97,12 @@ jobs:
           print("Premium preflight: authorization and browser state format verified.")
           PY
           fi
+          umask 077
+          mkdir -p data/scraper-diagnostics
+          diagnostic="data/scraper-diagnostics/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${ENGINE}.jsonl"
           log=$(mktemp)
           trap 'rm -f "$log"' EXIT
-          if timeout 330m python "scripts/$script" >"$log" 2>&1; then
+          if timeout 330m python scripts/safe_progress.py --engine "$ENGINE" --log "$diagnostic" --error-log "$log" "scripts/$script"; then
             echo "Scraper execution completed."
           else
             code=$?
@@ -161,6 +164,8 @@ jobs:
             pre-ipo-public) git add data/pre-ipo-public-financials.json ;;
             *) exit 1 ;;
           esac
+          diagnostic="data/scraper-diagnostics/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${ENGINE}.jsonl"
+          if [ -s "$diagnostic" ]; then git add -- "$diagnostic"; fi
           if git diff --cached --quiet; then echo "No data changes."; exit 0; fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
