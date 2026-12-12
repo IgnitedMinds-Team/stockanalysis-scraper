@@ -73,38 +73,52 @@ def collect_with_backoff(row):
             time.sleep(delay)
 
 def main():
-    rows = json.loads((root / "universe.json").read_text())
-    remaining = int(os.getenv("CAP_LIMIT", "100"))
-    start = int(os.getenv("CAP_OFFSET", "100"))
-    batch_size = int(os.getenv("CAP_FIRST", "100"))
-    if start < 0 or batch_size <= 0:
-        raise ValueError("Invalid batch range")
-    rows = [row for row in rows if row[-1] == "Small Cap"][start:start + batch_size]
+    universe = json.loads((root / "universe.json").read_text())
+    limit = int(os.getenv("CAP_LIMIT", "100"))
+    start = int(os.getenv("CAP_OFFSET", "0"))
+    mode = os.getenv("CAP_MODE", "missing")
+    if start < 0 or not 1 <= limit <= 800 or mode not in ("missing", "retry", "range"):
+        raise ValueError("Invalid batch configuration")
+    rows = [r for r in universe if r[-1] == "Small Cap"]
+    existing = {}
+    for path in sorted(root.glob("financials-*.json")):
+        existing.update(json.loads(path.read_text()))
+    if mode == "missing":
+        rows = [r for r in rows if r[2] not in existing]
+    elif mode == "retry":
+        rows = [r for r in rows if r[2] in existing and existing[r[2]].get("status") != "Available"]
+    rows = rows[start:start + limit]
     today = datetime.date.today()
-    print(f"Target batch: {len(rows)} small-cap companies", flush=True)
+    ok = failed = cached = 0
+    print("SAFE_PROGRESS", 0, len(rows), 0, 0, 0, 0, 0, flush=True)
     for position, row in enumerate(rows, 1):
         path = root / ("financials-%03d.json" % (row[0] // 50))
         data = json.loads(path.read_text()) if path.exists() else {}
-        prev = data.get(row[2], {})
-        if prev and (today - datetime.date.fromisoformat(prev["checked"])).days < (90 if prev.get("status")=="Available" else 14):
-            print(f"{position}/{len(rows)} {row[1]}: already checked ({prev.get('status')})", flush=True)
-            continue
-        try:
-            result = collect_with_backoff(row)
-        except HTTPError as exc:
-            if exc.code in (403, 429):
-                raise SystemExit("Screener paused access: HTTP %s" % exc.code)
-            result = {"status":"Source HTTP %s" % exc.code}
-        except (OSError,ValueError) as exc:
-            result = {"status":"Source unavailable"}
-        data[row[2]] = dict(result, checked=today.isoformat())
-        temp = path.with_suffix(".tmp")
-        temp.write_text(json.dumps(data,ensure_ascii=False,separators=(",",":")))
-        temp.replace(path)
-        print(f"{position}/{len(rows)} {row[1]}: {result['status']}", flush=True)
-        remaining -= 1
-        if remaining <= 0:
-            return
-        time.sleep(6)
+        prev = existing.get(row[2], {})
+        if prev.get("status") == "Available":
+            cached += 1
+            status = "cached"
+        else:
+            try:
+                result = collect_with_backoff(row)
+            except HTTPError as exc:
+                if exc.code in (403, 429):
+                    raise SystemExit("Screener paused access: HTTP %s" % exc.code)
+                result = {"status": "Source HTTP %s" % exc.code}
+            except (OSError, ValueError):
+                result = {"status": "Source unavailable"}
+            data[row[2]] = dict(result, checked=today.isoformat())
+            temp = path.with_suffix(".tmp")
+            temp.write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")))
+            temp.replace(path)
+            status = result["status"]
+            if status == "Available":
+                ok += 1
+            else:
+                failed += 1
+        print("PRIVATE_PROGRESS " + json.dumps({"company": row[1], "status": status}, ensure_ascii=False), flush=True)
+        print("SAFE_PROGRESS", position, len(rows), ok, 0, failed, cached, 0, flush=True)
+        if status != "cached":
+            time.sleep(6)
 if __name__ == "__main__":
     main()
