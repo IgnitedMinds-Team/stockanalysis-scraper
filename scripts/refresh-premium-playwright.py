@@ -36,6 +36,7 @@ URL=re.compile(r'https://www\.screener\.in/company/(?:id/[0-9]+|(?:[A-Za-z0-9-]|
 TOKEN=os.getenv('GITHUB_TOKEN','')
 REQUEST_ID=os.getenv('REQUEST_ID','')
 updates={};errors=[];done=0
+success_count=partial_count=failed_count=ratio_count=0
 def progress(issue,processed,company):
     if not issue or not TOKEN:return
     headers={'Authorization':'Bearer '+TOKEN,'Accept':'application/vnd.github+json','User-Agent':'EquiSightProgress'}
@@ -60,6 +61,7 @@ def find_issue():
 async def main():
     global done
     issue=find_issue()
+    print('SAFE_PROGRESS',len(rows)-len(pending),len(rows),0,0,0,len(rows)-len(pending),0,flush=True)
     sem=asyncio.Semaphore(max(1,min(2,int(os.getenv('PREMIUM_WORKERS','1')))))
     async with async_playwright() as p:
         browser=await p.chromium.launch(headless=True)
@@ -72,11 +74,11 @@ async def main():
                 await route.continue_()
         await context.route('**/*',skip_nonessential)
         async def extract(record):
-            global done
+            global done,success_count,partial_count,failed_count,ratio_count
             nonlocal issue
             name=record.get('company','')
             async with sem:
-                fields={};error=''
+                fields={};error='';extracted={}
                 if rate_limited.is_set():error='Skipped after provider rate limit (HTTP 429)'
                 elif not URL.fullmatch(record.get('screener_url','')):error='Invalid company URL'
                 else:
@@ -134,6 +136,15 @@ async def main():
                 if completed==len(rows) or done%5==0:
                     if issue is None:issue=await asyncio.to_thread(find_issue)
                     await asyncio.to_thread(progress,issue,completed,name)
+                verified=len(extracted)
+                if verified==3:success_count+=1
+                elif verified:partial_count+=1
+                else:failed_count+=1
+                ratio_count+=verified
+                status='success' if verified==3 else ('partial' if verified else 'failed')
+                reason=('rate_limited' if '429' in error else 'access_denied' if '403' in error else 'login_expired' if 'login expired' in error else 'timeout' if 'timeout' in error.lower() else 'extraction_failed' if error else 'missing_ratios' if verified<3 else '')
+                print('PRIVATE_PROGRESS '+json.dumps({'company':name,'status':status,'metrics':sorted(extracted),'reason':reason},ensure_ascii=False),flush=True)
+                print('SAFE_PROGRESS',completed,len(rows),success_count,partial_count,failed_count,len(rows)-len(pending),ratio_count,flush=True)
                 print('Premium',completed,'/',len(rows),name,sorted(fields),error,flush=True)
                 await asyncio.sleep(2.5)
         await asyncio.to_thread(progress,issue,len(rows)-len(pending),'Premium refresh started')
