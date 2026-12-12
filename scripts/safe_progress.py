@@ -33,6 +33,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--engine", required=True, choices=["premium", "history", "recycling", "pre-ipo", "pre-ipo-public", "market-cap"])
     parser.add_argument("--log", required=True)
+    parser.add_argument("--error-log", required=True)
     parser.add_argument("script")
     args = parser.parse_args()
     start = time.monotonic()
@@ -58,9 +59,11 @@ def main():
     path.parent.mkdir(parents=True, exist_ok=True)
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as private:
+        with os.fdopen(fd, "w", encoding="utf-8") as private, open(args.error_log, "w", encoding="utf-8") as raw:
             with subprocess.Popen([sys.executable, "-u", args.script], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", env=env, bufsize=1) as proc:
                 for line in proc.stdout:
+                    raw.write(line)
+                    raw.flush()
                     # Store structured company details only, not arbitrary tracebacks,
                     # raw HTTP responses, session cookies or environment dumps.
                     if line.startswith("PRIVATE_PROGRESS "):
