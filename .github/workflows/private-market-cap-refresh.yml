@@ -37,7 +37,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python -m pip install lxml
+      - run: python -m pip install --retries 5 lxml requests
       - name: Validate batch
         env:
           OFFSET: ${{ inputs.offset }}
