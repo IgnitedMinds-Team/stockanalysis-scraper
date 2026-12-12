@@ -126,6 +126,7 @@ def fetch_company(company):
     except Exception as exc:
         return company,{},str(exc)[:180]
 
+print('SAFE_PROGRESS',0,len(selected),0,0,0,0,0,flush=True)
 with ThreadPoolExecutor(max_workers=max(1,min(4,int(os.getenv('HISTORY_WORKERS','3'))))) as pool:
     futures={pool.submit(fetch_company,c):c for c in selected}
     for index,future in enumerate(as_completed(futures),1):
@@ -139,6 +140,9 @@ with ThreadPoolExecutor(max_workers=max(1,min(4,int(os.getenv('HISTORY_WORKERS',
             if other is not None:other.update(allowed)
             updated.append(company['company'])
         progress(index,company['company'],'failed' if error and error!='cached' else 'updated')
+        reason=('rate_limited' if '429' in error else 'access_denied' if '403' in error else 'timeout' if 'timeout' in error.lower() else 'extraction_failed' if error and error!='cached' else '')
+        print('PRIVATE_PROGRESS '+json.dumps({'company':company['company'],'status':'cached' if error=='cached' else 'failed' if error else 'success','metrics':sorted(allowed),'reason':reason},ensure_ascii=False),flush=True)
+        print('SAFE_PROGRESS',index,len(selected),len(updated),0,len(errors),len(cached),0,flush=True)
         print('History',index,'/',len(selected),company['company'],flush=True)
 if errors:
     from collections import Counter
