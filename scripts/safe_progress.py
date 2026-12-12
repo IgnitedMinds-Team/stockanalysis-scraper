@@ -76,6 +76,12 @@ def main():
                         except (ValueError, TypeError):
                             pass
                     if args.engine == "market-cap":
+                        master = re.fullmatch(r"SAFE_MASTER (nse|bse) (\d{1,6})", line.strip())
+                        unavailable = re.fullmatch(r"SAFE_MASTER_UNAVAILABLE (nse|bse)", line.strip())
+                        if master:
+                            print(f"Exchange master {master.group(1).upper()}: {int(master.group(2))} ISIN mappings loaded.", flush=True)
+                        elif unavailable:
+                            print(f"Exchange master {unavailable.group(1).upper()}: download or schema validation failed.", flush=True)
                         backoff = re.fullmatch(r"SAFE_BACKOFF (\d{1,4})", line.strip())
                         if backoff and 1 <= int(backoff.group(1)) <= 1200:
                             print(f"Provider HTTP 429: pausing for {int(backoff.group(1))} seconds per retry policy.", flush=True)
