@@ -94,6 +94,7 @@ jobs:
           REFRESH_COMPANIES: ${{ inputs.companies || '[]' }}
           REQUEST_ID: ${{ inputs.request_id || github.run_id }}
           HISTORY_WORKERS: '3'
+          GITHUB_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
         run: |
           umask 077
           mkdir -p data/scraper-diagnostics
@@ -109,6 +110,7 @@ jobs:
           REQUEST_ID: ${{ inputs.request_id || github.run_id }}
           SCREENER_PLAYWRIGHT_STATE_B64: ${{ secrets.SCREENER_PLAYWRIGHT_STATE_B64 }}
           SCREENER_AUTOMATION_AUTHORIZED: ${{ vars.SCREENER_AUTOMATION_AUTHORIZED }}
+          GITHUB_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
         run: |
           umask 077
           log=$(mktemp)
