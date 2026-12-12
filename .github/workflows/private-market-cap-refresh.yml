@@ -62,13 +62,13 @@ jobs:
           CAP_LIMIT: ${{ inputs.count }}
           CAP_FIRST: ${{ inputs.count }}
         run: |
-          mkdir -p scripts
-          cp ../scraper/scripts/{market_cap_fundamentals,safe_progress}.py scripts/
+          # Execute the public scripts in place; do not modify tracked private scripts.
+          export MARKET_CAP_ROOT="$PWD/market-cap"
           umask 077
           mkdir -p data/scraper-diagnostics
           log=$(mktemp)
           trap 'rm -f "$log"' EXIT
-          timeout 330m python scripts/safe_progress.py --engine market-cap --log "data/scraper-diagnostics/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-market-cap.jsonl" --error-log "$log" scripts/market_cap_fundamentals.py
+          timeout 330m python ../scraper/scripts/safe_progress.py --engine market-cap --log "data/scraper-diagnostics/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-market-cap.jsonl" --error-log "$log" ../scraper/scripts/market_cap_fundamentals.py
       - name: Publish completed records to private repository
         if: ${{ !cancelled() && steps.checkout_private.outcome == 'success' }}
         working-directory: private-data
@@ -106,7 +106,11 @@ jobs:
               echo "Private branch advanced during scraping; rebasing generated update."
               if ! git rebase --onto "$latest" "$base" HEAD >"$push_log" 2>&1; then
                 git rebase --abort >/dev/null 2>&1 || true
-                echo "Private data conflict; refusing to overwrite concurrent changes."
+                if grep -Eqi "unstaged changes|uncommitted changes|index contains" "$push_log"; then
+                  echo "Private rebase blocked by local workspace changes."
+                else
+                  echo "Private rebase failed; refusing to overwrite concurrent changes."
+                fi
                 exit 1
               fi
             fi
