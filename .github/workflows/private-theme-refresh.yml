@@ -24,7 +24,7 @@ concurrency:
 jobs:
   collect:
     if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 350
     steps:
       - uses: actions/checkout@v4
@@ -40,7 +40,20 @@ jobs:
         run: |
           case "$ENGINE" in
             history) ;;
-            premium) python -m pip install playwright && python -m playwright install --with-deps chromium ;;
+            premium)
+              python -m pip install --retries 5 playwright
+              for attempt in 1 2 3; do
+                if python -m playwright install chromium && python -c 'from playwright.sync_api import sync_playwright; p=sync_playwright().start(); b=p.chromium.launch(headless=True); b.close(); p.stop()'; then
+                  echo "Chromium installation and launch verified."
+                  break
+                fi
+                if [ "$attempt" -eq 3 ]; then
+                  echo "Chromium setup failed after three attempts."
+                  exit 1
+                fi
+                sleep "$((attempt * 10))"
+              done
+              ;;
             recycling) python -m pip install beautifulsoup4 ;;
             pre-ipo) python -m pip install lxml ;;
             pre-ipo-public) python -m pip install requests pdfplumber lxml ddgs ;;
