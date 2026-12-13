@@ -1,0 +1,55 @@
+name: Selected Small Cap screening audit
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/selected-small-cap-audit.yml'
+permissions:
+  contents: read
+concurrency:
+  group: private-data-refresh
+  cancel-in-progress: false
+jobs:
+  audit:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: IgnitedMinds-Team/stockanalysis
+          ref: main
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          path: private-data
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install browser dependencies
+        working-directory: private-data
+        run: |
+          npm install --no-save --package-lock=false playwright >/dev/null 2>&1 || { echo 'Dependency installation failed'; exit 1; }
+          npx playwright install --with-deps chromium >/dev/null 2>&1 || { echo 'Browser installation failed'; exit 1; }
+      - name: Audit screening decisions
+        working-directory: private-data
+        run: |
+          set -euo pipefail
+          node scripts/audit-selected-small-cap.mjs >"${RUNNER_TEMP}/private-audit.log" 2>&1 || { echo 'Screening audit failed; private output withheld'; exit 1; }
+          node -e "const a=require('./test-results/small-cap-screening-audit.json'); if(a.records.length!==26)process.exit(1); console.log('Validated 26 company identities');"
+      - name: Publish audit privately
+        working-directory: private-data
+        env:
+          GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p market-cap/audits
+          cp test-results/small-cap-screening-audit.json market-cap/audits/selected-small-cap.json
+          git add -f -- market-cap/audits/selected-small-cap.json
+          if git diff --cached --quiet; then exit 0; fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -qm 'Publish selected Small Cap screening audit'
+          gh auth setup-git
+          git pull --rebase origin main >/dev/null 2>&1 || { echo 'Concurrent private change; rerun safely'; exit 1; }
+          git push origin HEAD:main >/dev/null 2>&1 || { echo 'Private audit publication failed'; exit 1; }
