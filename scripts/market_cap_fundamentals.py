@@ -112,6 +112,33 @@ def fetch_page(url):
 def label(node):
     return " ".join(node.text_content().split())
 
+def historical_proof(doc, row, candidate):
+    code = candidate["bse"]
+    symbol = str(candidate.get("current_symbol") or row[3]).strip().upper()
+    current = candidate.get("current_isin")
+    if current and current[:7] != row[2][:7]:
+        return None
+    def key(name):
+        name = normalized_name(name).replace(" and ", " ")
+        return re.sub(r"\bco\b", "company", name).replace(" ", "")
+    expected = key(candidate.get("issuer_name") or row[1])
+    if not expected:
+        return None
+    headings = {key(h.text_content()) for h in doc.xpath("//h1")}
+    for link in doc.xpath("//a[@href]/@href"):
+        url = urlsplit(link)
+        if url.hostname not in ("bseindia.com", "www.bseindia.com"):
+            continue
+        parts = unquote(url.path).strip("/").split("/")
+        if not parts or parts[-1] != code:
+            continue
+        if expected in headings:
+            return "historical_bse_and_name"
+        if (len(parts) == 4 and parts[0] == "stock-share-price" and symbol
+                and parts[-2].upper() == symbol and key(parts[1]) == expected):
+            return "historical_bse_symbol_and_issuer"
+    return None
+
 def collect(row):
     symbol = str(row[3])
     if not symbol:
@@ -134,16 +161,10 @@ def collect(row):
             raise
         proof = verified_identity(doc, row, identifier if identifier in mapped.values() else None)
         if historical:
-            # Historical codes can be reassigned. Require both the BSE link and issuer name.
-            links = doc.xpath("//a[@href]/@href")
-            code = mapped["bse"]
-            linked = any((urlsplit(link).hostname or "").lower() in ("bseindia.com", "www.bseindia.com")
-                         and code in unquote(urlsplit(link).path).split("/") for link in links)
-            names = {normalized_name(h.text_content()) for h in doc.xpath("//h1")}
-            if not linked or normalized_name(row[1]) not in names:
+            proof = historical_proof(doc, row, historical)
+            if not proof:
                 reason = "historical_identity_unconfirmed"
                 continue
-            proof = "historical_bse_and_name"
         if not proof:
             if reason == "page_missing":
                 reason = "identity_not_verified"
@@ -215,6 +236,8 @@ def main():
             if archive.exists():
                 HISTORICAL = json.loads(archive.read_text())
             rows = [r for r in rows if EXCHANGE_MAP.get(r[2].upper()) or r[2] in HISTORICAL]
+            # Keep explicit 404s available at the end of the retry queue.
+            rows.sort(key=lambda r: existing[r[2]].get("reason") == "page_missing")
     rows = rows[start:start + limit]
     today = datetime.date.today()
     ok = failed = cached = 0
