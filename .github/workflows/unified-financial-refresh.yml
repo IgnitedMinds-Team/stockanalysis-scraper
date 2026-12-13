@@ -3,6 +3,23 @@ run-name: Financial refresh ${{ inputs.request_id || github.run_id }}
 on:
   schedule:
     - cron: '17 23 * * *'
+  workflow_call:
+    inputs:
+      request_id:
+        type: string
+        required: false
+      themes:
+        type: string
+        required: false
+      companies:
+        type: string
+        required: false
+        default: '[]'
+    secrets:
+      PRIVATE_REPO_TOKEN:
+        required: true
+      SCREENER_PLAYWRIGHT_STATE_B64:
+        required: true
   workflow_dispatch:
     inputs:
       request_id:
