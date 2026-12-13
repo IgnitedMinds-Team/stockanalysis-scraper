@@ -35,7 +35,26 @@ jobs:
         working-directory: private-data
         run: |
           set -euo pipefail
-          node scripts/audit-selected-small-cap.mjs >"${RUNNER_TEMP}/private-audit.log" 2>&1 || { echo 'Screening audit failed; private output withheld'; exit 1; }
+          node scripts/audit-selected-small-cap.mjs >"${RUNNER_TEMP}/private-audit.log" 2>&1 || { grep -E '^AUDIT_STAGE_FAILED:(browser-start|screening-results|excel-library|excel-selection|excel-download|excel-parse|worksheet-[0-4]) }
+          node -e "const a=require('./test-results/small-cap-screening-audit.json'); if(a.records.length!==26)process.exit(1); console.log('Validated 26 company identities');"
+      - name: Publish audit privately
+        working-directory: private-data
+        env:
+          GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p market-cap/audits
+          cp test-results/small-cap-screening-audit.json market-cap/audits/selected-small-cap.json
+          cp test-results/small-cap-export-audit.json market-cap/audits/selected-small-cap-export.json
+          git add -f -- market-cap/audits/selected-small-cap.json market-cap/audits/selected-small-cap-export.json
+          if git diff --cached --quiet; then exit 0; fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -qm 'Publish selected Small Cap screening audit'
+          gh auth setup-git
+          git pull --rebase origin main >/dev/null 2>&1 || { echo 'Concurrent private change; rerun safely'; exit 1; }
+          git push origin HEAD:main >/dev/null 2>&1 || { echo 'Private audit publication failed'; exit 1; }
+ "${RUNNER_TEMP}/private-audit.log" || true; echo 'Screening audit failed; private output withheld'; exit 1; }
           node -e "const a=require('./test-results/small-cap-screening-audit.json'); if(a.records.length!==26)process.exit(1); console.log('Validated 26 company identities');"
       - name: Publish audit privately
         working-directory: private-data
