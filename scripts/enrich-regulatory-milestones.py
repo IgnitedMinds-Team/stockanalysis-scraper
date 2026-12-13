@@ -27,7 +27,13 @@ def extract(text,name,known_cin=""):
     pattern=r"\b(?:was\s+)?incorporated\s+(?:(?:as|under|in|at)\s+[^.;]{1,140}?\s+)?on\s+(\d{1,2}(?:st|nd|rd|th)?[ /.-]+(?:[A-Za-z]{3,9}|\d{1,2})[ ,/.-]+\d{4}|[A-Za-z]{3,9}\s+\d{1,2}(?:st|nd|rd|th)?,?\s+\d{4})"
     for m in re.finditer(pattern,text,re.I):
         nearby=text[max(0,m.start()-220):m.end()+100]
-        if namekey not in norm(nearby):continue
+        # Require the issuer itself as the grammatical subject immediately before the verb.
+        prefix=text[max(0,m.start()-220):m.start()]
+        legal_name=re.sub(r"\bltd\.?\b","limited",name,flags=re.I)
+        tokens=re.findall(r"[A-Za-z0-9]+",legal_name)
+        subject=r"[\s.,&()\-]+".join(re.escape(t) if t.lower()!="limited" else r"(?:limited|ltd\.?)" for t in tokens)
+        if not re.search(r"\b"+subject+r"\s*(?:\(\s*[\"']?the company[\"']?\s*\))?\s*$",prefix,re.I):continue
+        if re.search(r"\b(subsidiar\w*|joint venture|associate company|acquisition|acquired|promoter group)\b",prefix[-100:],re.I):continue
         raw=re.sub(r"(?<=\d)(st|nd|rd|th)\b","",m.group(1),flags=re.I).replace(",","")
         d=None
         for fmt in ("%d %B %Y","%d %b %Y","%B %d %Y","%b %d %Y","%d-%m-%Y","%d/%m/%Y","%d.%m.%Y","%d-%B-%Y","%d-%b-%Y"):
@@ -95,7 +101,7 @@ def main(root):
             d,sources=next(iter(evidence.items()))
             hosts={urllib.parse.urlparse(u).hostname for u in sources}
             roots={domain for domain in DOMAINS if any(h==domain or h.endswith("."+domain) for h in hosts if h)}
-            if len(roots)>=2 or (cin and len(sources)>=1):
+            if len(roots)>=2:
                 if v is None:
                     if name in companies:continue
                     v=companies[name]={"ticker":symbol}
