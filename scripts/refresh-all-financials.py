@@ -110,7 +110,7 @@ def fetch_company(company):
                 time.sleep(max(1, delay))
         fields=result.get('fields')
         if not isinstance(fields,dict):fields={}
-        HISTORY_FIELDS={'sales_history','profit_history','opm_history','eps_history','roce_history','roe_history','roe_history_basis','quarterly_sales_history','quarterly_profit_history','promoter_holding_history','fii_holding_history','dii_holding_history','public_holding_history','history_refreshed_at'}
+        HISTORY_FIELDS={'opm','sales_history','profit_history','opm_history','eps_history','roce_history','roe_history','roe_history_basis','quarterly_sales_history','quarterly_profit_history','promoter_holding_history','fii_holding_history','dii_holding_history','public_holding_history','history_refreshed_at'}
         allowed={k:v for k,v in fields.items() if (k in company or k in HISTORY_FIELDS) and v is not None and k not in ('company','theme','ticker','source','as_of','screener_url',*RATIO_KEYS)}
         if not allowed:raise ValueError('No recognized nonempty metrics')
         if company.get('theme') in ('Electronics','Manufacturing PLI') and not all(isinstance(allowed.get(k),list) and len(allowed[k])>=1 for k in ('sales_history','profit_history','opm_history','eps_history')):
