@@ -1,0 +1,52 @@
+name: Targeted Small Cap Round 3 research
+on:
+  workflow_dispatch:
+    inputs:
+      symbols:
+        description: Comma-separated Small Cap NSE symbols or ISINs (max 100)
+        required: true
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: private-data-refresh
+  cancel-in-progress: false
+jobs:
+  research:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: scraper
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/checkout@v4
+        with:
+          repository: IgnitedMinds-Team/stockanalysis
+          ref: main
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          path: private-data
+          persist-credentials: false
+      - name: Discover company news
+        working-directory: private-data
+        env:
+          CAP_SYMBOLS: ${{ inputs.symbols }}
+        run: python ../scraper/scripts/small-cap-round3.py
+      - name: Publish private research
+        working-directory: private-data
+        env:
+          GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+        run: |
+          set -euo pipefail
+          git add -- market-cap/round3-research.json
+          if git diff --cached --quiet; then exit 0; fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -qm 'Update targeted Small Cap news research'
+          gh auth setup-git
+          git pull --rebase origin main >/dev/null 2>&1 || { echo 'Concurrent private change; rerun safely'; exit 1; }
+          git push origin HEAD:main >/dev/null 2>&1 || { echo 'Private research publication failed'; exit 1; }
