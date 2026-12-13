@@ -10,8 +10,13 @@ on:
           - mapped_retry
           - retry
           - range
+          - selected
         default: missing
         required: true
+      symbols:
+        description: Comma-separated NSE symbols or ISINs for selected mode
+        required: false
+        default: ''
       offset:
         description: Zero-based small-cap offset
         required: true
@@ -59,6 +64,7 @@ jobs:
         working-directory: private-data
         env:
           CAP_MODE: ${{ inputs.mode }}
+          CAP_SYMBOLS: ${{ inputs.symbols }}
           CAP_OFFSET: ${{ inputs.offset }}
           CAP_LIMIT: ${{ inputs.count }}
           CAP_FIRST: ${{ inputs.count }}
