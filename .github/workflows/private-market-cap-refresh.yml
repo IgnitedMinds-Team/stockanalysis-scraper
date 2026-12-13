@@ -11,6 +11,7 @@ on:
           - retry
           - range
           - selected
+          - premium_only
         default: missing
         required: true
       symbols:
@@ -61,6 +62,7 @@ jobs:
           path: private-data
           fetch-depth: 0
       - name: Collect financial tables without public data logs
+        if: inputs.mode != 'premium_only'
         working-directory: private-data
         env:
           CAP_MODE: ${{ inputs.mode }}
@@ -77,18 +79,20 @@ jobs:
           trap 'rm -f "$log"' EXIT
           timeout 330m python ../scraper/scripts/safe_progress.py --engine market-cap --log "data/scraper-diagnostics/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-market-cap.jsonl" --error-log "$log" ../scraper/scripts/market_cap_fundamentals.py
       - name: Install authenticated Premium browser
-        if: inputs.mode == 'selected'
+        if: inputs.mode == 'selected' || inputs.mode == 'premium_only'
         run: |
           python -m pip install playwright
           python -m playwright install --with-deps chromium
       - name: Collect selected Small Cap Premium ratios
-        if: inputs.mode == 'selected'
+        if: inputs.mode == 'selected' || inputs.mode == 'premium_only'
         working-directory: private-data
         env:
           CAP_SYMBOLS: ${{ inputs.symbols }}
-          SCREENER_AUTOMATION_AUTHORIZED: ${{ secrets.SCREENER_AUTOMATION_AUTHORIZED }}
+          SCREENER_AUTOMATION_AUTHORIZED: ${{ vars.SCREENER_AUTOMATION_AUTHORIZED }}
           SCREENER_PLAYWRIGHT_STATE_B64: ${{ secrets.SCREENER_PLAYWRIGHT_STATE_B64 }}
         run: |
+          if [ "$SCREENER_AUTOMATION_AUTHORIZED" != true ]; then echo '::error::Premium authorization repository variable is not enabled'; exit 1; fi
+          if [ -z "$SCREENER_PLAYWRIGHT_STATE_B64" ]; then echo '::error::Premium browser session secret is missing'; exit 1; fi
           umask 077
           mkdir -p data/scraper-diagnostics
           log=$(mktemp)
