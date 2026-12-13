@@ -125,6 +125,20 @@ def historical_proof(doc, row, candidate):
     if not expected:
         return None
     headings = {key(h.text_content()) for h in doc.xpath("//h1")}
+    if candidate.get("screener_id"):
+        if (doc.xpath("//*[@data-company-id]/@data-company-id") != [candidate["screener_id"]]
+                or expected not in headings):
+            return None
+        for href in doc.xpath("//a/@href"):
+            link = urlsplit(href)
+            if (link.hostname == "www.bseindia.com"
+                    and link.path.startswith("/bseplus/AnnualReport/")
+                    and code in link.path and link.path == candidate.get("report_path")):
+                return "screener_id_name_bse_report"
+            domain = candidate.get("issuer_domain")
+            if domain and link.hostname in (domain, "www." + domain):
+                return "screener_id_name_issuer_domain"
+        return None
     for link in doc.xpath("//a[@href]/@href"):
         url = urlsplit(link)
         if url.hostname not in ("bseindia.com", "www.bseindia.com"):
@@ -152,7 +166,15 @@ def collect(row):
         candidates = [mapped["bse"]]
     reason = "page_missing"
     for identifier, suffix in ((identifier,suffix) for identifier in candidates for suffix in ("consolidated/", "")):
-        url = "https://www.screener.in/company/" + quote(identifier, safe="") + "/" + suffix
+        route = quote(identifier, safe="")
+        if historical and historical.get("screener_id"):
+            sid = historical["screener_id"]
+            if not re.fullmatch(r"[0-9]+", sid):
+                raise ValueError("Invalid archive ID")
+            route = "id/" + sid
+            if historical.get("heading_source") == "https://www.screener.in/company/" + quote(symbol, safe="") + "/":
+                route = quote(symbol, safe="")
+        url = "https://www.screener.in/company/" + route + "/" + suffix
         try:
             doc, source = fetch_page(url)
         except HTTPError as exc:
@@ -188,7 +210,11 @@ def collect(row):
             if grids:
                 tables[section.get("id")] = grids
         if tables or ratios:
-            return dict(status="Available", identity_proof=proof, source=source, basis="Consolidated" if "/consolidated/" in urlsplit(source).path else "Standalone", ratios=ratios, tables=tables)
+            result = dict(status="Available", identity_proof=proof, source=source, basis="Consolidated" if "/consolidated/" in urlsplit(source).path else "Standalone", ratios=ratios, tables=tables)
+            if historical and historical.get("screener_id"):
+                result["issuer_name"] = historical["issuer_name"]
+                result["historical_only"] = "(merged)" in historical["issuer_name"].lower()
+            return result
     return {"status":"No verified Screener match", "reason":reason}
 
 def collect_with_backoff(row):
