@@ -14,7 +14,7 @@ def legal(s):
     s = re.sub(r"\bltd\.?\b", "limited", str(s or ""), flags=re.I)
     return norm(s)
 def parse_date(s):
-    for fmt in ("%Y-%m-%d", "%d-%m-%Y", "%d/%m/%Y", "%d-%b-%Y", "%d/%b/%Y"):
+    for fmt in ("%Y-%m-%d", "%Y-%m-%dT%H:%M:%S", "%d-%m-%Y", "%d/%m/%Y", "%d-%b-%Y", "%d/%b/%Y"):
         try:
             d = datetime.strptime(s.strip(), fmt).date()
             if date(1800,1,1) <= d <= date.today(): return d.isoformat()
@@ -39,7 +39,7 @@ def run(root, files):
                 return next((fields[x] for x in opts if x in fields),None)
             name = col("companyname","nameofcompany","company")
             cin = col("cin","corporateidentificationnumber","corporateidentitynumber")
-            registered = col("dateofregistration","dateofincorporation","registrationdate","incorporationdate","companyregistrationdate")
+            registered = col("dateofregistration","dateofincorporation","registrationdate","incorporationdate","companyregistrationdate","companyregistrationdatedate")
             if not all((name,cin,registered)): raise ValueError("Unsupported MCA CSV schema")
             for r in reader:
                 k = legal(r[name])
