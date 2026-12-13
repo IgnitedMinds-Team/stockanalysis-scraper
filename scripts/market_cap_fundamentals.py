@@ -74,6 +74,7 @@ def load_exchange_map():
     return mapping
 
 EXCHANGE_MAP = {}
+HISTORICAL = {}
 
 def normalized_name(value):
     value = re.sub(r"[^a-z0-9]+", " ", str(value).lower()).strip()
@@ -116,7 +117,12 @@ def collect(row):
     if not symbol:
         return {"status": "No exchange symbol"}
     mapped = EXCHANGE_MAP.get(str(row[2]).upper(), {})
+    historical = HISTORICAL.get(row[2], {}) if not mapped else {}
+    if historical:
+        mapped = {"bse": historical["bse"]}
     candidates = list(dict.fromkeys(v for v in (mapped.get("nse"), mapped.get("bse"), symbol) if v))
+    if historical:
+        candidates = [mapped["bse"]]
     reason = "page_missing"
     for identifier, suffix in ((identifier,suffix) for identifier in candidates for suffix in ("consolidated/", "")):
         url = "https://www.screener.in/company/" + quote(identifier, safe="") + "/" + suffix
@@ -127,6 +133,17 @@ def collect(row):
                 continue
             raise
         proof = verified_identity(doc, row, identifier if identifier in mapped.values() else None)
+        if historical:
+            # Historical codes can be reassigned. Require both the BSE link and issuer name.
+            links = doc.xpath("//a[@href]/@href")
+            code = mapped["bse"]
+            linked = any((urlsplit(link).hostname or "").lower() in ("bseindia.com", "www.bseindia.com")
+                         and code in unquote(urlsplit(link).path).split("/") for link in links)
+            names = {normalized_name(h.text_content()) for h in doc.xpath("//h1")}
+            if not linked or normalized_name(row[1]) not in names:
+                reason = "historical_identity_unconfirmed"
+                continue
+            proof = "historical_bse_and_name"
         if not proof:
             if reason == "page_missing":
                 reason = "identity_not_verified"
@@ -176,7 +193,8 @@ def collect_with_backoff(row):
             time.sleep(delay)
 
 def main():
-    global EXCHANGE_MAP
+    global EXCHANGE_MAP, HISTORICAL
+    HISTORICAL = {}
     EXCHANGE_MAP = load_exchange_map()
     universe = json.loads((root / "universe.json").read_text())
     limit = int(os.getenv("CAP_LIMIT", "100"))
@@ -193,7 +211,10 @@ def main():
     elif mode in ("retry", "mapped_retry"):
         rows = [r for r in rows if r[2] in existing and existing[r[2]].get("status") != "Available"]
         if mode == "mapped_retry":
-            rows = [r for r in rows if EXCHANGE_MAP.get(r[2].upper())]
+            archive = root / "historical-bse-candidates.json"
+            if archive.exists():
+                HISTORICAL = json.loads(archive.read_text())
+            rows = [r for r in rows if EXCHANGE_MAP.get(r[2].upper()) or r[2] in HISTORICAL]
     rows = rows[start:start + limit]
     today = datetime.date.today()
     ok = failed = cached = 0
