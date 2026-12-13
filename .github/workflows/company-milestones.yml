@@ -1,6 +1,11 @@
 name: Company milestone enrichment
 on:
   workflow_dispatch:
+    inputs:
+      include_mca:
+        description: Enrich incorporation dates using official MCA API
+        type: boolean
+        default: true
 permissions:
   contents: read
 concurrency:
@@ -10,7 +15,7 @@ jobs:
   enrich:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
@@ -28,6 +33,17 @@ jobs:
           persist-credentials: false
       - name: Enrich milestones
         run: python scraper/scripts/enrich-company-milestones.py private-data
+      - name: Fetch and import MCA incorporation records
+        if: inputs.include_mca
+        env:
+          DATA_GOV_API_KEY: ${{ secrets.DATA_GOV_API_KEY }}
+        run: |
+          set -eu
+          umask 077
+          records=$(mktemp)
+          trap 'rm -f "$records"' EXIT
+          python scraper/scripts/fetch-mca-master.py private-data "$records"
+          python scraper/scripts/enrich-incorporation.py private-data "$records"
       - name: Publish only milestone data
         working-directory: private-data
         env:
@@ -38,7 +54,7 @@ jobs:
           if git diff --cached --quiet; then echo "No milestone changes."; exit 0; fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git commit -qm "Refresh official NSE company milestones"
+          git commit -qm "Refresh official NSE and MCA company milestones"
           export GIT_CONFIG_COUNT=1
           export GIT_CONFIG_KEY_0=http.https://github.com/.extraheader
           export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$PRIVATE_REPO_TOKEN" | base64 -w0)"
