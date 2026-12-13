@@ -247,7 +247,7 @@ def main():
     limit = int(os.getenv("CAP_LIMIT", "100"))
     start = int(os.getenv("CAP_OFFSET", "0"))
     mode = os.getenv("CAP_MODE", "missing")
-    if start < 0 or not 1 <= limit <= 800 or mode not in ("missing", "retry", "mapped_retry", "range"):
+    if start < 0 or not 1 <= limit <= 800 or mode not in ("missing", "retry", "mapped_retry", "range", "selected"):
         raise ValueError("Invalid batch configuration")
     rows = [r for r in universe if r[-1] == "Small Cap"]
     existing = {}
@@ -264,6 +264,16 @@ def main():
             rows = [r for r in rows if EXCHANGE_MAP.get(r[2].upper()) or r[2] in HISTORICAL]
             # Keep explicit 404s available at the end of the retry queue.
             rows.sort(key=lambda r: existing[r[2]].get("reason") == "page_missing")
+    if mode == "selected":
+        symbols = {v.strip().upper() for v in os.getenv("CAP_SYMBOLS", "").split(",") if v.strip()}
+        if not symbols or len(symbols) > 800:
+            raise ValueError("Selected mode requires 1–800 explicit symbols or ISINs")
+        rows = [r for r in rows if str(r[3]).upper() in symbols or str(r[2]).upper() in symbols]
+        matched = {str(r[3]).upper() for r in rows} | {str(r[2]).upper() for r in rows}
+        if not symbols.issubset(matched):
+            raise ValueError("Unknown selected symbols or ISINs")
+        if start or len(rows) > limit:
+            raise ValueError("Selected mode requires offset zero and count covering selection")
     rows = rows[start:start + limit]
     today = datetime.date.today()
     ok = failed = cached = 0
@@ -272,7 +282,7 @@ def main():
         path = root / ("financials-%03d.json" % (row[0] // 50))
         data = json.loads(path.read_text()) if path.exists() else {}
         prev = existing.get(row[2], {})
-        if prev.get("status") == "Available":
+        if prev.get("status") == "Available" and mode != "selected":
             cached += 1
             status = "cached"
         else:
@@ -287,7 +297,8 @@ def main():
                 result = {"status": "Source unavailable", "reason": "request_timeout"}
             except (OSError, ValueError, requests.exceptions.RequestException):
                 result = {"status": "Source unavailable", "reason": "network_or_parse_error"}
-            data[row[2]] = dict(result, checked=today.isoformat())
+            if result["status"] == "Available" or prev.get("status") != "Available":
+                data[row[2]] = dict(result, checked=today.isoformat())
             temp = path.with_suffix(".tmp")
             temp.write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")))
             temp.replace(path)
