@@ -209,6 +209,11 @@ def collect(row):
                     grids.append(rows)
             if grids:
                 tables[section.get("id")] = grids
+        # A consolidated page may contain standalone history but blank quote ratios.
+        # Prefer a verified standalone page in that case, not a hollow snapshot.
+        market_cap = re.sub(r"[^0-9]", "", ratios.get("Market Cap", ""))
+        if suffix and not market_cap:
+            continue
         if tables or ratios:
             result = dict(status="Available", identity_proof=proof, source=source, basis="Consolidated" if "/consolidated/" in urlsplit(source).path else "Standalone", ratios=ratios, tables=tables)
             if historical and historical.get("screener_id"):
