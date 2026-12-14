@@ -38,6 +38,7 @@ jobs:
           python -m playwright install --with-deps chromium
       - name: Scrape requested companies
         env:
+          PRIVATE_REPO_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
           REQUEST_ID: ${{ inputs.request_id }}
           SCREENER_PLAYWRIGHT_STATE_B64: ${{ secrets.SCREENER_PLAYWRIGHT_STATE_B64 }}
           SCREENER_AUTOMATION_AUTHORIZED: ${{ vars.SCREENER_AUTOMATION_AUTHORIZED }}
