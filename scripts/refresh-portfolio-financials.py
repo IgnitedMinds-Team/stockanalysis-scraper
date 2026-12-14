@@ -29,12 +29,12 @@ def publish_progress(processed, available, failed):
     headers={"Authorization":"Bearer "+token,"Accept":"application/vnd.github+json","User-Agent":"EquiSightPortfolioProgress","Content-Type":"application/json"}
     try:
         try:
-            with urllib.request.urlopen(urllib.request.Request(url+"?ref=main",headers=headers),timeout=15) as response: sha=json.load(response)["sha"]
+            with urllib.request.urlopen(urllib.request.Request(url+"?ref=portfolio-runtime-data",headers=headers),timeout=15) as response: sha=json.load(response)["sha"]
         except urllib.error.HTTPError as e:
             if e.code!=404:raise
             sha=None
         payload={"request_id":request_id,"processed":processed,"total":len(companies),"available":available,"failed":failed,"updated_at":stamp()}
-        body={"message":"Portfolio refresh progress","branch":"main","content":base64.b64encode(json.dumps(payload).encode()).decode()}
+        body={"message":"Portfolio refresh progress","branch":"portfolio-runtime-data","content":base64.b64encode(json.dumps(payload).encode()).decode()}
         if sha:body["sha"]=sha
         with urllib.request.urlopen(urllib.request.Request(url,data=json.dumps(body).encode(),headers=headers,method="PUT"),timeout=15):pass
     except Exception:print("Private progress update unavailable",flush=True)
