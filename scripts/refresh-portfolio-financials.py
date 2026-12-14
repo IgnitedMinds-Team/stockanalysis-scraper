@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Read private portfolio request, collect authenticated Screener financials."""
-import asyncio, base64, datetime, json, os, re, sys
+import asyncio, base64, datetime, json, os, re, sys, urllib.request, urllib.error
 from pathlib import Path
 from playwright.async_api import async_playwright
 
@@ -22,8 +22,25 @@ for c in companies:
     slug=c["url"].split("/")[4]
     if slug!="id" and slug.upper()!=c["ticker"].upper().replace("&","%26") and slug.upper()!=c["ticker"].upper(): raise SystemExit("Company URL mismatch")
 def stamp(): return datetime.datetime.now(datetime.timezone.utc).isoformat()
+def publish_progress(processed, available, failed):
+    token=os.environ.get("PRIVATE_REPO_TOKEN")
+    if not token:return
+    url="https://api.github.com/repos/IgnitedMinds-Team/stockanalysis/contents/data/portfolio-progress/"+request_id+".json"
+    headers={"Authorization":"Bearer "+token,"Accept":"application/vnd.github+json","User-Agent":"EquiSightPortfolioProgress","Content-Type":"application/json"}
+    try:
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url+"?ref=main",headers=headers),timeout=15) as response: sha=json.load(response)["sha"]
+        except urllib.error.HTTPError as e:
+            if e.code!=404:raise
+            sha=None
+        payload={"request_id":request_id,"processed":processed,"total":len(companies),"available":available,"failed":failed,"updated_at":stamp()}
+        body={"message":"Portfolio refresh progress","branch":"main","content":base64.b64encode(json.dumps(payload).encode()).decode()}
+        if sha:body["sha"]=sha
+        with urllib.request.urlopen(urllib.request.Request(url,data=json.dumps(body).encode(),headers=headers,method="PUT"),timeout=15):pass
+    except Exception:print("Private progress update unavailable",flush=True)
 async def main():
     results=[]; stopped=False
+    await asyncio.to_thread(publish_progress,0,0,0)
     async with async_playwright() as p:
         browser=await p.chromium.launch(headless=True)
         context=await browser.new_context(storage_state=state)
@@ -57,6 +74,8 @@ async def main():
                 finally: await page.close()
             results.append(record)
             print(f"Portfolio financial progress {i}/{len(companies)}: {record['status']}",flush=True)
+            available=sum(r["status"] in ("Available","Partial") for r in results)
+            await asyncio.to_thread(publish_progress,i,available,i-available)
             if not stopped: await asyncio.sleep(2.5)
         await browser.close()
     out=root/"data/portfolio-results"/(request_id+".json")
