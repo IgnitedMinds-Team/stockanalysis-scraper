@@ -25,7 +25,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: IgnitedMinds-Team/stockanalysis
-          ref: main
+          ref: portfolio-runtime-data
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           path: private-data
           persist-credentials: false
@@ -61,9 +61,9 @@ jobs:
           git add -- "data/portfolio-results/$REQUEST_ID.json"
           git commit -qm "Publish portfolio financial results" >/dev/null 2>&1 || { echo "Private result commit failed"; exit 1; }
           for attempt in 1 2 3 4 5; do
-            git fetch origin main >/dev/null 2>&1 || exit 1
+            git fetch origin portfolio-runtime-data >/dev/null 2>&1 || exit 1
             git rebase FETCH_HEAD >/dev/null 2>&1 || { git rebase --abort >/dev/null 2>&1; exit 1; }
-            if git push origin HEAD:main >/dev/null 2>&1; then echo "Private portfolio results published"; exit 0; fi
+            if git push origin HEAD:portfolio-runtime-data >/dev/null 2>&1; then echo "Private portfolio results published"; exit 0; fi
             sleep "$((attempt * 3))"
           done
           exit 1
