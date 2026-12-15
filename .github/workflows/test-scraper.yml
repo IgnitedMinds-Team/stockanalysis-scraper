@@ -140,7 +140,7 @@ jobs:
           umask 077
           log=$(mktemp)
           trap 'rm -f "$log"' EXIT
-          if ! node --test scripts/test-isolated-datasets.mjs scripts/test-refresh-routing.mjs scripts/test-portfolio-isolation.mjs >"$log" 2>&1; then
+          if ! node --test scripts/test-isolated-datasets.mjs scripts/test-refresh-routing.mjs scripts/test-portfolio-isolation.mjs scripts/test-community-technical.mjs >"$log" 2>&1; then
             grep -E '^not ok [0-9]+ - (large-cap|mid-cap|small-cap|Themes files|Inline JavaScript|Backend and refresh)' "$log" || true
             echo 'Integration validation failed; private details withheld.'
             exit 1
