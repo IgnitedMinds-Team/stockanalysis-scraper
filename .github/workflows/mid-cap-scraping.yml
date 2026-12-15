@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       retry_failed:
-        description: Retry three unsuccessful companies from run 49520164263
+        description: Retry remaining unsuccessful company from run 49523641193
         type: boolean
         default: false
 permissions:
@@ -39,7 +39,7 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: midcap-financial-refresh
-          run-id: 49520164263
+          run-id: 49523641193
           github-token: ${{ github.token }}
           path: recovered
       - name: Scrape entire Midcap universe
