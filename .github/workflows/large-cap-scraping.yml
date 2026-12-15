@@ -1,7 +1,13 @@
 name: Large Cap Scraping
+run-name: Large Cap Scraping ${{ inputs.request_id || github.run_id }}
 on:
   workflow_dispatch:
     inputs:
+      request_id:
+        description: Optional EquiSight refresh tracking ID
+        type: string
+        required: false
+        default: ''
       mode:
         description: Use mapped_retry for failures with exchange identifiers
         type: choice
