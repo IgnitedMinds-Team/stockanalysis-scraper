@@ -3,7 +3,7 @@ root=pathlib.Path(sys.argv[1]).resolve()
 source=pathlib.Path(sys.argv[2])
 records=json.loads(source.read_text())
 assert len(records)==273 and len({r['isin'] for r in records})==273
-aliases={'INE726G01019':'ICICIPRULI','INE867C01010':'526433','INE738D01029':'512065'}
+aliases={'INE726G01019':'ICICILIFE'}
 pending=[r for r in records if r['status']!='Available']
 assert {r['isin'] for r in pending}==set(aliases), 'Unexpected retry scope'
 companies=[{'ticker':aliases[r['isin']],'isin':r['isin'],'url':'https://www.screener.in/company/'+aliases[r['isin']]+'/'} for r in pending]
@@ -15,7 +15,7 @@ env=dict(os.environ,REQUEST_ID=rid)
 env.pop('PRIVATE_REPO_TOKEN',None)
 subprocess.run([sys.executable,str(pathlib.Path(__file__).with_name('refresh-portfolio-financials.py')),str(root)],env=env,check=True)
 retry=json.loads((root/'data/portfolio-results'/(rid+'.json')).read_text())['records']
-assert len(retry)==3 and {r['isin'] for r in retry}==set(aliases)
+assert len(retry)==len(aliases) and {r['isin'] for r in retry}==set(aliases)
 by_isin={r['isin']:r for r in retry}
 from urllib.parse import urlsplit,unquote
 for old in pending:
@@ -25,7 +25,7 @@ for old in pending:
             new['status']='Unavailable'
             new['error']='Unverified identity redirect'
         else:
-            new['ticker']=old['ticker']
+            new['ticker']=aliases[old['isin']]
             records[records.index(old)]=new
 out=root/'midcap-results'
 out.mkdir(exist_ok=True)
