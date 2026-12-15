@@ -112,6 +112,15 @@ def fetch_page(url):
 def label(node):
     return " ".join(node.text_content().split())
 
+def company_about(doc):
+    # Screener's visible company-profile About section, not external links or hidden wiki text.
+    for node in doc.xpath("//*[contains(concat(' ',normalize-space(@class),' '),' company-profile ')]//*[contains(concat(' ',normalize-space(@class),' '),' about ')]"):
+        paragraphs = node.xpath(".//p")
+        values = [label(p) for p in paragraphs if label(p)]
+        if values:
+            return re.sub(r"https?://[^\s]+", "", " ".join(values)).strip()
+    return ""
+
 def historical_proof(doc, row, candidate):
     code = candidate["bse"]
     symbol = str(candidate.get("current_symbol") or row[3]).strip().upper()
@@ -216,6 +225,9 @@ def collect(row):
             continue
         if tables or ratios:
             result = dict(status="Available", identity_proof=proof, source=source, basis="Consolidated" if "/consolidated/" in urlsplit(source).path else "Standalone", ratios=ratios, tables=tables)
+            about = company_about(doc)
+            if about:
+                result["company_about"] = about
             if historical and historical.get("screener_id"):
                 result["issuer_name"] = historical["issuer_name"]
                 result["historical_only"] = "(merged)" in historical["issuer_name"].lower()
