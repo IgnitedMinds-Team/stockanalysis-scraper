@@ -3,6 +3,11 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      validate_private_migration:
+        description: Run read-only migration validation against private financial records
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -17,3 +22,40 @@ jobs:
           python-version: '3.12'
       - run: python -m unittest discover -s scripts -p 'test_*.py' -v
       - run: python -m compileall -q scripts
+  validate-private-migration:
+    needs: test
+    if: github.ref == 'refs/heads/main' && (inputs.validate_private_migration == true || github.event.head_commit.message == 'Enable read-only private dataset migration validation')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          path: scraper
+      - uses: actions/checkout@v4
+        with:
+          repository: IgnitedMinds-Team/stockanalysis
+          ref: main
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          persist-credentials: false
+          path: private-data
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Validate migration without publishing private records
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          stage="$(mktemp -d)"
+          trap 'rm -rf "$stage"' EXIT
+          if ! python scraper/scripts/partition_market_cap_datasets.py private-data/market-cap "$stage/datasets" >"$stage/report" 2>&1; then
+            echo "Private migration validation failed; no data was published."
+            exit 1
+          fi
+          test -s "$stage/datasets/migration-report.json"
+          test -s "$stage/datasets/large-cap/index.json"
+          test -s "$stage/datasets/mid-cap/index.json"
+          test -s "$stage/datasets/small-cap/index.json"
+          git -C private-data diff --quiet
+          echo "Private migration validation passed; no data was published."
