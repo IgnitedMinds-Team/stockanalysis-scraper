@@ -4,7 +4,7 @@ from pathlib import Path
 from email.utils import parsedate_to_datetime
 import xml.etree.ElementTree as ET
 
-root=Path("market-cap")
+root=Path(os.environ.get("MARKET_CAP_ROOT", "market-cap")).resolve()
 wanted={x.strip().upper() for x in os.environ["CAP_SYMBOLS"].split(",") if x.strip()}
 rows=[r for r in json.loads((root/"universe.json").read_text()) if r[-1]=="Small Cap" and (r[2].upper() in wanted or r[3].upper() in wanted)]
 if not wanted or len(rows)>100 or not wanted.issubset({r[2].upper() for r in rows}|{r[3].upper() for r in rows}):

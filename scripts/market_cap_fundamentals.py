@@ -259,8 +259,14 @@ def main():
         raise ValueError("Invalid market capitalization category")
     rows = [r for r in universe if r[-1] == category]
     existing = {}
+    locations = {}
     for path in sorted(root.glob("financials-*.json")):
-        existing.update(json.loads(path.read_text()))
+        shard = json.loads(path.read_text())
+        for isin in shard:
+            if isin in locations:
+                raise ValueError("Duplicate financial identity across shards")
+            locations[isin] = path
+        existing.update(shard)
     if mode == "missing":
         rows = [r for r in rows if r[2] not in existing]
     elif mode in ("retry", "mapped_retry"):
@@ -287,7 +293,7 @@ def main():
     ok = failed = cached = 0
     print("SAFE_PROGRESS", 0, len(rows), 0, 0, 0, 0, 0, flush=True)
     for position, row in enumerate(rows, 1):
-        path = root / ("financials-%03d.json" % (row[0] // 50))
+        path = locations.get(row[2]) or root / ("financials-%03d.json" % (row[0] // 50))
         data = json.loads(path.read_text()) if path.exists() else {}
         prev = existing.get(row[2], {})
         if prev.get("status") == "Available" and mode != "selected":

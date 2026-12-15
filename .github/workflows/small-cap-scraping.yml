@@ -80,7 +80,7 @@ jobs:
           CAP_FIRST: ${{ inputs.count }}
         run: |
           # Execute the public scripts in place; do not modify tracked private scripts.
-          export MARKET_CAP_ROOT="$PWD/market-cap"
+          export MARKET_CAP_ROOT="$PWD/datasets/small-cap"
           umask 077
           mkdir -p data/scraper-diagnostics
           log=$(mktemp)
@@ -99,6 +99,7 @@ jobs:
           SCREENER_AUTOMATION_AUTHORIZED: ${{ vars.SCREENER_AUTOMATION_AUTHORIZED }}
           SCREENER_PLAYWRIGHT_STATE_B64: ${{ secrets.SCREENER_PLAYWRIGHT_STATE_B64 }}
         run: |
+          export MARKET_CAP_ROOT="$PWD/datasets/small-cap"
           if [ "$SCREENER_AUTOMATION_AUTHORIZED" != true ]; then echo '::error::Premium authorization repository variable is not enabled'; exit 1; fi
           if [ -z "$SCREENER_PLAYWRIGHT_STATE_B64" ]; then echo '::error::Premium browser session secret is missing'; exit 1; fi
           umask 077
@@ -119,8 +120,20 @@ jobs:
           echo "::add-mask::${GIT_CONFIG_VALUE_0#AUTHORIZATION: basic }"
           git config --global --add safe.directory "$PWD"
           echo "Preparing private repository update."
-          python -c "import glob,json,os; json.dump(sorted(os.path.basename(p) for p in glob.glob('market-cap/financials-*.json')),open('market-cap/index.json','w'))"
-          git add market-cap/
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          root=Path("datasets/small-cap")
+          allowed={r[2] for r in json.loads((root/"universe.json").read_text()) if r[-1]=="Small Cap"}
+          files=sorted(root.glob("financials-*.json"))
+          ids=set()
+          for file in files:
+              keys=set(json.loads(file.read_text()))
+              assert keys <= allowed and not ids.intersection(keys), "Invalid Small Cap financial identities"
+              ids.update(keys)
+          (root/"index.json").write_text(json.dumps({"category":"Small Cap","total":len(ids),"files":[f.name for f in files]},indent=2)+"\n")
+          PY
+          git add -- datasets/small-cap/
           diagnostic="data/scraper-diagnostics/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-market-cap.jsonl"
           if [ -s "$diagnostic" ]; then git add -- "$diagnostic"; fi
           premium="data/scraper-diagnostics/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-cap-premium.jsonl"
@@ -128,7 +141,7 @@ jobs:
           if git diff --cached --quiet; then exit 0; fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git commit -qm "Refresh market-cap financials" >/dev/null 2>&1 || { echo "Private commit failed."; exit 1; }
+          git commit -qm "Refresh isolated Small Cap financials" >/dev/null 2>&1 || { echo "Private commit failed."; exit 1; }
           echo "Private commit prepared."
           # Other private workflows may commit while scraping is in progress.
           # Rebase only the generated commit; never force-push or overwrite conflicts.
@@ -193,14 +206,14 @@ jobs:
         working-directory: private-data
         env:
           CAP_SYMBOLS: ${{ inputs.symbols }}
-        run: python ../scraper/scripts/small-cap-round3.py
+        run: MARKET_CAP_ROOT="$PWD/datasets/small-cap" python ../scraper/scripts/small-cap-round3.py
       - name: Publish private research
         working-directory: private-data
         env:
           GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
         run: |
           set -euo pipefail
-          git add -- market-cap/round3-research.json
+          git add -- datasets/small-cap/round3-research.json
           if git diff --cached --quiet; then exit 0; fi
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
@@ -241,10 +254,10 @@ jobs:
           GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
         run: |
           set -euo pipefail
-          mkdir -p market-cap/audits
-          cp test-results/small-cap-screening-audit.json market-cap/audits/selected-small-cap.json
-          cp test-results/small-cap-export-audit.json market-cap/audits/selected-small-cap-export.json
-          git add -f -- market-cap/audits/selected-small-cap.json market-cap/audits/selected-small-cap-export.json
+          mkdir -p datasets/small-cap/audits
+          cp test-results/small-cap-screening-audit.json datasets/small-cap/audits/selected-small-cap.json
+          cp test-results/small-cap-export-audit.json datasets/small-cap/audits/selected-small-cap-export.json
+          git add -f -- datasets/small-cap/audits/selected-small-cap.json datasets/small-cap/audits/selected-small-cap-export.json
           if git diff --cached --quiet; then exit 0; fi
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
