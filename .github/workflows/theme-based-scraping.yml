@@ -71,9 +71,10 @@ jobs:
       - name: Validate required private inputs
         working-directory: private-data
         run: |
-          test -f original-screener-stocks.json
-          test -f data/investments-2026-10-16.json
+          test -f datasets/themes/original-screener-stocks.json
+          test -f datasets/themes/data/investments-2026-10-16.json
           test -f index.html
+          python -c 'import json; assert json.load(open("vercel.json"))["git"]["deploymentEnabled"] is False'
       - name: Validate refresh request
         env:
           REFRESH_THEMES: ${{ inputs.themes || '' }}
@@ -154,10 +155,9 @@ jobs:
         run: |
           umask 077
           mkdir -p data/scraper-diagnostics
-          cp ../scraper/scripts/*.py scripts/
           log=$(mktemp)
           trap 'rm -f "$log"' EXIT
-          timeout 90m python scripts/safe_progress.py --engine history --log "data/scraper-diagnostics/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-history.jsonl" --error-log "$log" scripts/refresh-all-financials.py
+          (cd datasets/themes && timeout 90m python ../../../scraper/scripts/safe_progress.py --engine history --log "../../data/scraper-diagnostics/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-history.jsonl" --error-log "$log" ../../../scraper/scripts/refresh-all-financials.py)
       - name: Refresh Premium ratios
         working-directory: private-data
         env:
@@ -174,11 +174,11 @@ jobs:
           umask 077
           log=$(mktemp)
           trap 'rm -f "$log"' EXIT
-          timeout 120m python scripts/safe_progress.py --engine premium --log "data/scraper-diagnostics/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-premium.jsonl" --error-log "$log" scripts/refresh-premium-playwright.py
+          (cd datasets/themes && timeout 120m python ../../../scraper/scripts/safe_progress.py --engine premium --log "../../data/scraper-diagnostics/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-premium.jsonl" --error-log "$log" ../../../scraper/scripts/refresh-premium-playwright.py)
           python - <<'PY'
           import json
           from pathlib import Path
-          r=json.loads(Path("data/premium-ratio-refresh-status.json").read_text())
+          r=json.loads(Path("datasets/themes/data/premium-ratio-refresh-status.json").read_text())
           if r.get("requested",0) and not r.get("metric_counts") or r.get("requested",0) and not any(r.get("metric_counts",{}).values()):
               raise SystemExit("Premium validation failed: no verified ratios.")
           PY
@@ -195,7 +195,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           ref="refs/heads/equisight-refresh-staging/${GITHUB_RUN_ID}/financial"
-          git add original-screener-stocks.json data/investments-2026-10-16.json data/financial-refresh-status.json data/premium-ratio-refresh-status.json
+          git add datasets/themes/original-screener-stocks.json datasets/themes/data/investments-2026-10-16.json datasets/themes/data/financial-refresh-status.json datasets/themes/data/premium-ratio-refresh-status.json
           for engine in history premium; do
             file="data/scraper-diagnostics/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-$engine.jsonl"
             if [ -s "$file" ]; then git add -- "$file"; fi
@@ -229,7 +229,7 @@ jobs:
           INCREMENTAL_REFRESH: ${{ github.event_name == 'schedule' }}
           RESEARCH_TTL_HOURS: '12'
         run: |
-          timeout 70m node scripts/nightly-stock-ranking-research.mjs >/dev/null 2>&1 || { echo "Research refresh failed."; exit 1; }
+          (cd datasets/themes && timeout 70m node ../../scripts/nightly-stock-ranking-research.mjs) >/dev/null 2>&1 || { echo "Research refresh failed."; exit 1; }
           echo "Research refresh complete."
       - name: Stage research results in private repository
         working-directory: private-data
@@ -244,7 +244,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           ref="refs/heads/equisight-refresh-staging/${GITHUB_RUN_ID}/research"
-          git add data/stock-ranking-research.json
+          git add datasets/themes/data/stock-ranking-research.json
           git commit --allow-empty -qm "Stage research refresh" >/dev/null 2>&1 || { echo "Private staging commit failed."; exit 1; }
           prior=$(git ls-remote origin "$ref" 2>/dev/null) || { echo "Private staging ref lookup failed."; exit 1; }
           prior=${prior%%[[:space:]]*}
@@ -285,12 +285,12 @@ jobs:
           for ref in refs/remotes/origin/refresh-financial refs/remotes/origin/refresh-research; do
             if [ "$(git rev-parse "$ref^")" != "$BASE_SHA" ]; then echo "Staging baseline mismatch; refusing to publish."; exit 1; fi
           done
-          if ! git diff --quiet "$BASE_SHA" HEAD -- original-screener-stocks.json data/investments-2026-10-16.json data/financial-refresh-status.json data/premium-ratio-refresh-status.json data/stock-ranking-research.json data/refresh-completion.json; then
+          if ! git diff --quiet "$BASE_SHA" HEAD -- datasets/themes/original-screener-stocks.json datasets/themes/data/investments-2026-10-16.json datasets/themes/data/financial-refresh-status.json datasets/themes/data/premium-ratio-refresh-status.json datasets/themes/data/stock-ranking-research.json datasets/themes/data/refresh-completion.json; then
             echo "Private refresh inputs changed while scraping; refusing to overwrite newer data."
             exit 1
           fi
-          git restore --source=refs/remotes/origin/refresh-financial -- original-screener-stocks.json data/investments-2026-10-16.json data/financial-refresh-status.json data/premium-ratio-refresh-status.json
-          git restore --source=refs/remotes/origin/refresh-research -- data/stock-ranking-research.json
+          git restore --source=refs/remotes/origin/refresh-financial -- datasets/themes/original-screener-stocks.json datasets/themes/data/investments-2026-10-16.json datasets/themes/data/financial-refresh-status.json datasets/themes/data/premium-ratio-refresh-status.json
+          git restore --source=refs/remotes/origin/refresh-research -- datasets/themes/data/stock-ranking-research.json
           while IFS= read -r file; do
             case "$file" in
               data/scraper-diagnostics/"${GITHUB_RUN_ID}"-*-history.jsonl|data/scraper-diagnostics/"${GITHUB_RUN_ID}"-*-premium.jsonl)
@@ -308,13 +308,13 @@ jobs:
           python - <<'PY'
           import datetime,json,os
           from pathlib import Path
-          h=json.loads(Path("data/financial-refresh-status.json").read_text())
-          p=json.loads(Path("data/premium-ratio-refresh-status.json").read_text())
+          h=json.loads(Path("datasets/themes/data/financial-refresh-status.json").read_text())
+          p=json.loads(Path("datasets/themes/data/premium-ratio-refresh-status.json").read_text())
           retry=json.loads(os.environ["REFRESH_COMPANIES"])
           if not h.get("updated",0)+h.get("cached",0) and not (retry and p.get("updated",0)):
               raise SystemExit("No validated refresh results.")
           result=dict(completed_at_utc=datetime.datetime.now(datetime.timezone.utc).isoformat(),themes=sorted(set(filter(None,os.environ["REFRESH_THEMES"].split(",")))),request_id=os.environ["REQUEST_ID"],company_count=h.get("total",0),history_updated=h.get("updated",0),premium_updated=p.get("updated",0),premium_status=p.get("status","unknown"),premium_errors=len(p.get("errors",[])),mode="nightly" if os.environ.get("GITHUB_EVENT_NAME")=="schedule" else ("retry" if retry else "manual"),retry_companies=retry)
-          Path("data/refresh-completion.json").write_text(json.dumps(result,indent=2)+"\n")
+          Path("datasets/themes/data/refresh-completion.json").write_text(json.dumps(result,indent=2)+"\n")
           PY
       - name: Publish unified results to private repository
         working-directory: private-data
@@ -329,7 +329,7 @@ jobs:
           git config --global --add safe.directory "$PWD"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add original-screener-stocks.json data/investments-2026-10-16.json data/financial-refresh-status.json data/premium-ratio-refresh-status.json data/stock-ranking-research.json data/refresh-completion.json
+          git add datasets/themes/original-screener-stocks.json datasets/themes/data/investments-2026-10-16.json datasets/themes/data/financial-refresh-status.json datasets/themes/data/premium-ratio-refresh-status.json datasets/themes/data/stock-ranking-research.json datasets/themes/data/refresh-completion.json
           for engine in history premium; do
             for file in data/scraper-diagnostics/"${GITHUB_RUN_ID}"-*-"$engine".jsonl; do
               if [ -s "$file" ]; then git add -- "$file"; fi
@@ -436,9 +436,10 @@ jobs:
       - name: Validate required private inputs
         working-directory: private-data
         run: |
-          test -f original-screener-stocks.json
-          test -f data/investments-2026-10-16.json
+          test -f datasets/themes/original-screener-stocks.json
+          test -f datasets/themes/data/investments-2026-10-16.json
           test -f index.html
+          python -c 'import json; assert json.load(open("vercel.json"))["git"]["deploymentEnabled"] is False'
       - name: Execute scraper
         id: scrape
         working-directory: private-data
@@ -479,7 +480,12 @@ jobs:
           diagnostic="data/scraper-diagnostics/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${ENGINE}.jsonl"
           log=$(mktemp)
           trap 'rm -f "$log"' EXIT
-          if timeout 330m python scripts/safe_progress.py --engine "$ENGINE" --log "$diagnostic" --error-log "$log" "scripts/$script"; then
+          workdir="$PWD"
+          case "$ENGINE" in history|premium|recycling) workdir="$PWD/datasets/themes" ;; esac
+          script_path="$PWD/scripts/$script"
+          runner_path="$PWD/scripts/safe_progress.py"
+          diagnostic="$PWD/$diagnostic"
+          if (cd "$workdir" && timeout 330m python "$runner_path" --engine "$ENGINE" --log "$diagnostic" --error-log "$log" "$script_path"); then
             echo "Scraper execution completed."
           else
             code=$?
@@ -513,7 +519,7 @@ jobs:
             python - <<'PY'
           import json
           from pathlib import Path
-          report = json.loads(Path("data/premium-ratio-refresh-status.json").read_text())
+          report = json.loads(Path("datasets/themes/data/premium-ratio-refresh-status.json").read_text())
           if report.get("requested", 0) and not report.get("updated", 0):
               raise SystemExit("Premium validation: no records updated; check session validity and provider access.")
           print("Premium validation passed.")
@@ -534,9 +540,9 @@ jobs:
           git config --global --add safe.directory "$PWD"
           echo "Preparing private repository update."
           case "$ENGINE" in
-            history) git add original-screener-stocks.json data/investments-2026-10-16.json data/financial-refresh-status.json ;;
-            premium) git add original-screener-stocks.json data/investments-2026-10-16.json data/premium-ratio-refresh-status.json ;;
-            recycling) git add original-screener-stocks.json data/investments-2026-10-16.json data/recycling-refresh-status.json ;;
+            history) git add datasets/themes/original-screener-stocks.json datasets/themes/data/investments-2026-10-16.json datasets/themes/data/financial-refresh-status.json ;;
+            premium) git add datasets/themes/original-screener-stocks.json datasets/themes/data/investments-2026-10-16.json datasets/themes/data/premium-ratio-refresh-status.json ;;
+            recycling) git add datasets/themes/original-screener-stocks.json datasets/themes/data/investments-2026-10-16.json datasets/themes/data/recycling-refresh-status.json ;;
             pre-ipo) git add data/pre-ipo-financials.json ;;
             pre-ipo-public) git add data/pre-ipo-public-financials.json ;;
             *) exit 1 ;;
