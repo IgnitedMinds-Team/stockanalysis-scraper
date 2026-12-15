@@ -146,6 +146,32 @@ jobs:
             exit 1
           fi
           echo 'Independent dataset integration tests passed.'
+  community-historical-backtest:
+    needs: isolated-dataset-integration
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push' && github.event.head_commit.message == 'Run real Indian stock community historical backtest'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: IgnitedMinds-Team/stockanalysis
+          ref: main
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          persist-credentials: false
+          path: private-data
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Evaluate public historical prices
+        working-directory: private-data
+        run: |
+          umask 077
+          log=$(mktemp)
+          trap 'rm -f "$log"' EXIT
+          rc=0
+          node scripts/run-community-backtest.mjs >"$log" 2>&1 || rc=$?
+          grep '^COMMUNITY_BACKTEST_RESULT ' "$log" || true
+          exit "$rc"
   isolated-browser-audit:
     needs: isolated-dataset-integration
     if: github.ref == 'refs/heads/main' && github.event_name == 'push' && (github.event.head_commit.message == 'Validate isolated screening and Excel in local browser' || github.event.head_commit.message == 'Validate Large and Mid Cap browser screening and exports' || github.event.head_commit.message == 'Validate private portfolio browser import and evidence guard')
