@@ -38,6 +38,8 @@ for r in rows:
         tables.setdefault(t['id'],[]).append([t['headers'],*t['rows']])
     assert 'profit-loss' in tables
     out[r['isin']]={'status':'Available','source':r['source'],'checked':r['checked'],'ratios':ratios,'tables':tables,'midcap_refresh':True,'premium_ratios':{'source':r['source'],'checked':r['checked'],'fields':premium}}
+    if r.get('company_about'):
+        out[r['isin']]['company_about']=r['company_about']
 files=[]
 items=sorted(out.items())
 for i in range(0,len(items),50):
@@ -49,6 +51,4 @@ for i in range(0,len(items),50):
     files.append(name)
 assert set(index['files'])==set(files), 'Unexpected shard layout'
 (folder/'index.json').write_text(json.dumps({'category':'Mid Cap','total':len(out),'files':files,'premium_coverage':dict(counts)},indent=2)+'\n')
-    if r.get('company_about'):
-        out[r['isin']]['company_about']=r['company_about']
 print('Validated Mid Cap records:',len(out))
