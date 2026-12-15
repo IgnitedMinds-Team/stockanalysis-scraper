@@ -118,3 +118,31 @@ jobs:
           git commit -qm 'Persist isolated Large Cap, Mid Cap and Small Cap datasets'
           gh auth setup-git
           git push https://github.com/IgnitedMinds-Team/stockanalysis.git HEAD:main
+  isolated-dataset-integration:
+    needs: test
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: IgnitedMinds-Team/stockanalysis
+          ref: main
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          persist-credentials: false
+          path: private-data
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Validate independent dataset integration privately
+        working-directory: private-data
+        run: |
+          umask 077
+          log=$(mktemp)
+          trap 'rm -f "$log"' EXIT
+          if ! node --test scripts/test-isolated-datasets.mjs >"$log" 2>&1; then
+            grep -E '^not ok [0-9]+ - (large-cap|mid-cap|small-cap|Themes files|Inline JavaScript|Backend and refresh)' "$log" || true
+            echo 'Integration validation failed; private details withheld.'
+            exit 1
+          fi
+          echo 'Independent dataset integration tests passed.'
