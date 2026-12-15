@@ -13,7 +13,7 @@ async def main():
         assert isinstance(state["cookies"], list)
     except Exception:
         raise SystemExit("Invalid Premium session configuration")
-    root = Path("market-cap")
+    root = Path(os.environ.get("MARKET_CAP_ROOT", "market-cap")).resolve()
     wanted = {s.strip().upper() for s in os.getenv("CAP_SYMBOLS", "").split(",") if s.strip()}
     if not wanted or len(wanted) > 800:
         raise SystemExit("Explicit selection required")
