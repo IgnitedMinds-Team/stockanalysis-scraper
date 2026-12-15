@@ -1,7 +1,13 @@
 name: Mid Cap Scraping
+run-name: Mid Cap Scraping ${{ inputs.request_id || github.run_id }}
 on:
   workflow_dispatch:
     inputs:
+      request_id:
+        description: Optional EquiSight refresh tracking ID
+        type: string
+        required: false
+        default: ''
       import_completed:
         description: Import completed 273-company dataset into private development branch only
         type: boolean
