@@ -148,7 +148,7 @@ jobs:
           echo 'Independent dataset integration tests passed.'
   isolated-browser-audit:
     needs: isolated-dataset-integration
-    if: github.ref == 'refs/heads/main' && github.event_name == 'push' && github.event.head_commit.message == 'Validate isolated screening and Excel in local browser'
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push' && (github.event.head_commit.message == 'Validate isolated screening and Excel in local browser' || github.event.head_commit.message == 'Validate Large and Mid Cap browser screening and exports')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -184,3 +184,9 @@ jobs:
             exit 1
           fi
           echo 'Themes Excel audit passed.'
+          if ! node scripts/test-large-mid-cap-browser.mjs >"$log" 2>&1; then
+            grep -Ex 'CAP_AUDIT_FAILED:(startup|Large Cap (loading|screening|export)|Mid Cap (loading|screening|export)|browser errors)' "$log" || true
+            echo 'Large or Mid Cap browser audit failed; private details withheld.'
+            exit 1
+          fi
+          echo 'Large and Mid Cap browser screening and Overall Round exports passed.'
