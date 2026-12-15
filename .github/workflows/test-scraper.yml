@@ -148,7 +148,7 @@ jobs:
           echo 'Independent dataset integration tests passed.'
   isolated-browser-audit:
     needs: isolated-dataset-integration
-    if: github.ref == 'refs/heads/main' && github.event_name == 'push' && (github.event.head_commit.message == 'Validate isolated screening and Excel in local browser' || github.event.head_commit.message == 'Validate Large and Mid Cap browser screening and exports')
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push' && (github.event.head_commit.message == 'Validate isolated screening and Excel in local browser' || github.event.head_commit.message == 'Validate Large and Mid Cap browser screening and exports' || github.event.head_commit.message == 'Validate private portfolio browser import and evidence guard')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -190,3 +190,9 @@ jobs:
             exit 1
           fi
           echo 'Large and Mid Cap browser screening and Overall Round exports passed.'
+          if ! node scripts/test-portfolio-browser.mjs >"$log" 2>&1; then
+            grep -Ex 'PPA_AUDIT_FAILED:(startup|upload|mapping|analysis failure guard)' "$log" || true
+            echo 'Portfolio browser audit failed; private details withheld.'
+            exit 1
+          fi
+          echo 'Portfolio browser import and evidence guard passed.'
