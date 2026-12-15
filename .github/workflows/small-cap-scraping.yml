@@ -1,0 +1,248 @@
+name: Small Cap Scraping
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Use mapped_retry for failures with exchange identifiers
+        type: choice
+        options:
+          - missing
+          - mapped_retry
+          - retry
+          - range
+          - selected
+          - premium_only
+          - round3
+          - audit
+        default: missing
+        required: true
+      symbols:
+        description: Comma-separated NSE symbols or ISINs for selected mode
+        required: false
+        default: ''
+      offset:
+        description: Zero-based small-cap offset
+        required: true
+        default: '0'
+      count:
+        description: Maximum batch size (1–800)
+        required: true
+        default: '100'
+permissions:
+  contents: read
+concurrency:
+  group: private-data-refresh
+  cancel-in-progress: false
+jobs:
+  collect:
+    if: github.ref == 'refs/heads/main' && inputs.mode != 'round3' && inputs.mode != 'audit'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          path: scraper
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install --retries 5 lxml requests
+      - name: Validate batch
+        env:
+          OFFSET: ${{ inputs.offset }}
+          COUNT: ${{ inputs.count }}
+        run: |
+          python -c 'import os; o=int(os.environ["OFFSET"]); c=int(os.environ["COUNT"]); assert o>=0 and 1<=c<=800'
+      - name: Checkout private data
+        id: checkout_private
+        uses: actions/checkout@v4
+        with:
+          repository: IgnitedMinds-Team/stockanalysis
+          ref: main
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          persist-credentials: false
+          path: private-data
+          fetch-depth: 0
+      - name: Collect financial tables without public data logs
+        if: inputs.mode != 'premium_only'
+        working-directory: private-data
+        env:
+          CAP_MODE: ${{ inputs.mode }}
+          CAP_SYMBOLS: ${{ inputs.symbols }}
+          CAP_OFFSET: ${{ inputs.offset }}
+          CAP_LIMIT: ${{ inputs.count }}
+          CAP_FIRST: ${{ inputs.count }}
+        run: |
+          # Execute the public scripts in place; do not modify tracked private scripts.
+          export MARKET_CAP_ROOT="$PWD/market-cap"
+          umask 077
+          mkdir -p data/scraper-diagnostics
+          log=$(mktemp)
+          trap 'rm -f "$log"' EXIT
+          timeout 330m python ../scraper/scripts/safe_progress.py --engine market-cap --log "data/scraper-diagnostics/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-market-cap.jsonl" --error-log "$log" ../scraper/scripts/market_cap_fundamentals.py
+      - name: Install authenticated Premium browser
+        if: inputs.mode == 'selected' || inputs.mode == 'premium_only'
+        run: |
+          python -m pip install playwright
+          python -m playwright install --with-deps chromium
+      - name: Collect selected Small Cap Premium ratios
+        if: inputs.mode == 'selected' || inputs.mode == 'premium_only'
+        working-directory: private-data
+        env:
+          CAP_SYMBOLS: ${{ inputs.symbols }}
+          SCREENER_AUTOMATION_AUTHORIZED: ${{ vars.SCREENER_AUTOMATION_AUTHORIZED }}
+          SCREENER_PLAYWRIGHT_STATE_B64: ${{ secrets.SCREENER_PLAYWRIGHT_STATE_B64 }}
+        run: |
+          if [ "$SCREENER_AUTOMATION_AUTHORIZED" != true ]; then echo '::error::Premium authorization repository variable is not enabled'; exit 1; fi
+          if [ -z "$SCREENER_PLAYWRIGHT_STATE_B64" ]; then echo '::error::Premium browser session secret is missing'; exit 1; fi
+          umask 077
+          mkdir -p data/scraper-diagnostics
+          log=$(mktemp)
+          trap 'rm -f "$log"' EXIT
+          python ../scraper/scripts/safe_progress.py --engine premium --log "data/scraper-diagnostics/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-cap-premium.jsonl" --error-log "$log" ../scraper/scripts/refresh-small-cap-premium.py
+      - name: Publish completed records to private repository
+        if: ${{ !cancelled() && steps.checkout_private.outcome == 'success' }}
+        working-directory: private-data
+        env:
+          PRIVATE_REPO_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+        run: |
+          set +x
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0=http.https://github.com/.extraheader
+          export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$PRIVATE_REPO_TOKEN" | base64 -w0)"
+          echo "::add-mask::${GIT_CONFIG_VALUE_0#AUTHORIZATION: basic }"
+          git config --global --add safe.directory "$PWD"
+          echo "Preparing private repository update."
+          python -c "import glob,json,os; json.dump(sorted(os.path.basename(p) for p in glob.glob('market-cap/financials-*.json')),open('market-cap/index.json','w'))"
+          git add market-cap/
+          diagnostic="data/scraper-diagnostics/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-market-cap.jsonl"
+          if [ -s "$diagnostic" ]; then git add -- "$diagnostic"; fi
+          premium="data/scraper-diagnostics/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-cap-premium.jsonl"
+          if [ -s "$premium" ]; then git add -- "$premium"; fi
+          if git diff --cached --quiet; then exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -qm "Refresh market-cap financials" >/dev/null 2>&1 || { echo "Private commit failed."; exit 1; }
+          echo "Private commit prepared."
+          # Other private workflows may commit while scraping is in progress.
+          # Rebase only the generated commit; never force-push or overwrite conflicts.
+          push_log=$(mktemp)
+          trap 'rm -f "$push_log"' EXIT
+          for attempt in 1 2 3 4 5; do
+            if ! git fetch origin main >"$push_log" 2>&1; then
+              echo "Private fetch failed; verify token permissions and connectivity."
+              exit 1
+            fi
+            base=$(git rev-parse HEAD^)
+            latest=$(git rev-parse FETCH_HEAD)
+            if [ "$base" != "$latest" ]; then
+              echo "Private branch advanced during scraping; rebasing generated update."
+              if ! git rebase --onto "$latest" "$base" HEAD >"$push_log" 2>&1; then
+                git rebase --abort >/dev/null 2>&1 || true
+                if grep -Eqi "unstaged changes|uncommitted changes|index contains" "$push_log"; then
+                  echo "Private rebase blocked by local workspace changes."
+                else
+                  echo "Private rebase failed; refusing to overwrite concurrent changes."
+                fi
+                exit 1
+              fi
+            fi
+            if git push origin HEAD:main >"$push_log" 2>&1; then
+              echo "Private push successful."
+              break
+            fi
+            if grep -Eqi 'non-fast-forward|fetch first|stale info|failed to update ref|cannot lock ref' "$push_log"; then
+              if [ "$attempt" -eq 5 ]; then echo "Private branch kept changing; retry limit reached."; exit 1; fi
+              echo "Concurrent private update detected; retrying safely."
+              sleep "$((attempt * 3))"
+            elif grep -Eqi '403|permission|denied|authentication|401|protected branch|repository not found' "$push_log"; then
+              echo "Private push denied; check token Contents write permission or branch rules."
+              exit 1
+            else
+              echo "Private push failed for an unclassified reason; raw diagnostics suppressed."
+              exit 1
+            fi
+          done
+
+  research:
+    if: github.ref == 'refs/heads/main' && inputs.mode == 'round3'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: scraper
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/checkout@v4
+        with:
+          repository: IgnitedMinds-Team/stockanalysis
+          ref: main
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          path: private-data
+          persist-credentials: false
+      - name: Discover company news
+        working-directory: private-data
+        env:
+          CAP_SYMBOLS: ${{ inputs.symbols }}
+        run: python ../scraper/scripts/small-cap-round3.py
+      - name: Publish private research
+        working-directory: private-data
+        env:
+          GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+        run: |
+          set -euo pipefail
+          git add -- market-cap/round3-research.json
+          if git diff --cached --quiet; then exit 0; fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -qm 'Update targeted Small Cap news research'
+          gh auth setup-git
+          git pull --rebase origin main >/dev/null 2>&1 || { echo 'Concurrent private change; rerun safely'; exit 1; }
+          git push origin HEAD:main >/dev/null 2>&1 || { echo 'Private research publication failed'; exit 1; }
+
+  audit:
+    if: github.ref == 'refs/heads/main' && inputs.mode == 'audit'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: IgnitedMinds-Team/stockanalysis
+          ref: main
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          path: private-data
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install browser dependencies
+        working-directory: private-data
+        run: |
+          npm install --no-save --package-lock=false playwright exceljs@4.4.0 >/dev/null 2>&1 || { echo 'Dependency installation failed'; exit 1; }
+          npx playwright install --with-deps chromium >/dev/null 2>&1 || { echo 'Browser installation failed'; exit 1; }
+      - name: Audit screening decisions
+        working-directory: private-data
+        run: |
+          set -euo pipefail
+          node scripts/audit-selected-small-cap.mjs >"${RUNNER_TEMP}/private-audit.log" 2>&1 || { grep -Ex 'AUDIT_STAGE_FAILED:(browser-start|screening-results|excel-library|excel-selection|excel-download|excel-parse|worksheet-[0-4])' "${RUNNER_TEMP}/private-audit.log" || true; echo 'Screening audit failed; private output withheld'; exit 1; }
+          node -e "const a=require('./test-results/small-cap-screening-audit.json'); if(a.records.length!==26)process.exit(1); console.log('Validated 26 company identities');"
+      - name: Publish audit privately
+        working-directory: private-data
+        env:
+          GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p market-cap/audits
+          cp test-results/small-cap-screening-audit.json market-cap/audits/selected-small-cap.json
+          cp test-results/small-cap-export-audit.json market-cap/audits/selected-small-cap-export.json
+          git add -f -- market-cap/audits/selected-small-cap.json market-cap/audits/selected-small-cap-export.json
+          if git diff --cached --quiet; then exit 0; fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -qm 'Publish selected Small Cap screening audit'
+          gh auth setup-git
+          git pull --rebase origin main >/dev/null 2>&1 || { echo 'Concurrent private change; rerun safely'; exit 1; }
+          git push origin HEAD:main >/dev/null 2>&1 || { echo 'Private audit publication failed'; exit 1; }
