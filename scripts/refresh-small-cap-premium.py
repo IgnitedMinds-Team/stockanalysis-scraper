@@ -18,7 +18,10 @@ async def main():
     if not wanted or len(wanted) > 800:
         raise SystemExit("Explicit selection required")
     universe = json.loads((root / "universe.json").read_text())
-    rows = [r for r in universe if r[-1] == "Small Cap" and (r[2].upper() in wanted or r[3].upper() in wanted)]
+    category = os.getenv("CAP_CATEGORY", "Small Cap")
+    if category not in ("Large Cap", "Mid Cap", "Small Cap"):
+        raise ValueError("Invalid market capitalization category")
+    rows = [r for r in universe if r[-1] == category and (r[2].upper() in wanted or r[3].upper() in wanted)]
     if not wanted.issubset({r[2].upper() for r in rows} | {r[3].upper() for r in rows}):
         raise SystemExit("Unknown selected identity")
     files = {}
