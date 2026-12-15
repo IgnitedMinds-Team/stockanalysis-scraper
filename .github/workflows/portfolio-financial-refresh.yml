@@ -1,4 +1,4 @@
-name: Portfolio financial refresh
+name: Paid Portfolio Analysis Scraping
 run-name: Portfolio financial refresh ${{ inputs.request_id }}
 on:
   workflow_dispatch:
