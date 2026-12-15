@@ -8,23 +8,15 @@ on:
         type: string
         required: false
         default: ''
-      import_completed:
-        description: Import completed 273-company dataset into private development branch only
-        type: boolean
-        default: false
-      retry_failed:
-        description: Retry remaining unsuccessful company from run 49523641193
-        type: boolean
-        default: false
 permissions:
   contents: read
   actions: read
 concurrency:
-  group: midcap-full-financial-refresh
+  group: private-data-refresh
   cancel-in-progress: false
 jobs:
   scrape:
-    if: '!inputs.import_completed'
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     steps:
@@ -35,7 +27,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: IgnitedMinds-Team/stockanalysis
-          ref: feat/midcap-dec2026-watchlist
+          ref: main
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           path: private-data
           persist-credentials: false
@@ -45,62 +37,29 @@ jobs:
       - run: |
           python -m pip install playwright
           python -m playwright install --with-deps chromium
-      - name: Recover original financial artifact
-        if: inputs.retry_failed
-        uses: actions/download-artifact@v4
-        with:
-          name: midcap-financial-refresh
-          run-id: 49523641193
-          github-token: ${{ github.token }}
-          path: recovered
-      - name: Scrape entire Midcap universe
+      - name: Scrape independent Mid Cap universe
         env:
           SCREENER_PLAYWRIGHT_STATE_B64: ${{ secrets.SCREENER_PLAYWRIGHT_STATE_B64 }}
           SCREENER_AUTOMATION_AUTHORIZED: ${{ vars.SCREENER_AUTOMATION_AUTHORIZED }}
         run: |
-          if [ '${{ inputs.retry_failed }}' = 'true' ]; then
-            python scraper/scripts/retry-midcap.py private-data recovered/financials.json
-          else
-            python scraper/scripts/refresh-midcap.py private-data
-          fi
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: midcap-financial-refresh
-          path: private-data/midcap-results/
-          retention-days: 7
-          if-no-files-found: warn
-
-  import:
-    if: inputs.import_completed
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          path: scraper
-          persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
-          repository: IgnitedMinds-Team/stockanalysis
-          ref: fix/scraping-workflow-filenames
-          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
-          path: private-data
-          persist-credentials: true
-      - uses: actions/download-artifact@v4
-        with:
-          name: midcap-financial-refresh
-          run-id: 49524270362
-          github-token: ${{ github.token }}
-          path: recovered
+          umask 077
+          log=$(mktemp)
+          trap 'rm -f "$log"' EXIT
+          python scraper/scripts/refresh-midcap.py private-data >"$log" 2>&1 || { echo 'Mid Cap refresh incomplete; existing dataset preserved'; exit 1; }
       - name: Validate and convert completed dataset
-        run: python scraper/scripts/import-midcap-results.py recovered/financials.json private-data
-      - name: Publish to development branch only
+        run: python scraper/scripts/import-midcap-results.py private-data/midcap-results/financials.json private-data
+      - name: Publish isolated Mid Cap dataset
         working-directory: private-data
+        env:
+          GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
         run: |
-          git add -- market-cap/midcap-refresh-*.json
+          set -euo pipefail
+          python -c 'import json; assert json.load(open("vercel.json"))["git"]["deploymentEnabled"] is False'
+          git add -- datasets/mid-cap/
           if git diff --cached --quiet; then exit 0; fi
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git commit -qm 'Import audited 273-company Midcap refresh'
-          git push origin HEAD:fix/scraping-workflow-filenames
+          git commit -qm 'Refresh isolated Mid Cap financials'
+          gh auth setup-git
+          git fetch origin main >/dev/null 2>&1
+          git push origin HEAD:main >/dev/null 2>&1 || { echo 'Private branch changed or push denied; existing dataset preserved'; exit 1; }

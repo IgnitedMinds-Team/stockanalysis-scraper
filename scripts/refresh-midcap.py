@@ -1,18 +1,22 @@
 import json, re, sys, os, uuid, subprocess, pathlib, urllib.parse
 root=pathlib.Path(sys.argv[1]).resolve()
-html=(root/'index.html').read_text()
-ids=set(json.loads(re.search(r'const midcapSupplement=new Set\((\[[^\]]+\])\)',html)[1]))
-ids.update(['INE526E01018','INE900L01010'])
-extra=json.loads(re.search(r'const supplementalListings=(\[[^\n]+\]);',html)[1])
-universe=json.loads((root/'market-cap/universe.json').read_text())
+folder=root/'datasets/mid-cap'
+index=json.loads((folder/'index.json').read_text())
 companies={}
-for rank,name,isin,symbol,cap,category in universe:
-    if category=='Mid Cap' or isin in ids:
-        if isin=='INE545A01024': symbol='HEGAM'
-        if isin=='INE726G01019': symbol='ICICILIFE'
-        companies[isin]={'ticker':symbol,'isin':isin,'url':'https://www.screener.in/company/'+urllib.parse.quote(symbol,safe='')+'/'}
-for name,isin,symbol in extra:
-    companies.setdefault(isin,{'ticker':symbol,'isin':isin,'url':'https://www.screener.in/company/'+urllib.parse.quote(symbol,safe='')+'/'})
+for rank,name,isin,symbol,cap,category in json.loads((folder/'universe.json').read_text()):
+    if isin=='INE545A01024': symbol='HEGAM'
+    if isin=='INE726G01019': symbol='ICICILIFE'
+    companies[isin]={'ticker':symbol,'isin':isin,'url':'https://www.screener.in/company/'+urllib.parse.quote(symbol,safe='')+'/'}
+expected=set()
+for file in index['files']:
+    assert re.fullmatch(r'financials-\d+\.json',file)
+    for isin,record in json.loads((folder/file).read_text()).items():
+        assert isin not in expected
+        expected.add(isin)
+        if isin not in companies:
+            slug=urllib.parse.unquote(urllib.parse.urlsplit(record['source']).path).split('/')[2]
+            companies[isin]={'ticker':slug,'isin':isin,'url':'https://www.screener.in/company/'+urllib.parse.quote(slug,safe='')+'/'}
+assert set(companies)==expected
 assert len(companies)==273, 'Unexpected universe count'
 assert all(re.fullmatch(r'[A-Z]{2}[A-Z0-9]{9}[0-9]',k) for k in companies), 'Invalid ISIN format'
 out=root/'midcap-results'
