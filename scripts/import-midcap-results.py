@@ -49,4 +49,6 @@ for i in range(0,len(items),50):
     files.append(name)
 assert set(index['files'])==set(files), 'Unexpected shard layout'
 (folder/'index.json').write_text(json.dumps({'category':'Mid Cap','total':len(out),'files':files,'premium_coverage':dict(counts)},indent=2)+'\n')
+    if r.get('company_about'):
+        out[r['isin']]['company_about']=r['company_about']
 print('Validated Mid Cap records:',len(out))
