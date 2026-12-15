@@ -254,7 +254,10 @@ def main():
     mode = os.getenv("CAP_MODE", "missing")
     if start < 0 or not 1 <= limit <= 800 or mode not in ("missing", "retry", "mapped_retry", "range", "selected"):
         raise ValueError("Invalid batch configuration")
-    rows = [r for r in universe if r[-1] == "Small Cap"]
+    category = os.getenv("CAP_CATEGORY", "Small Cap")
+    if category not in ("Large Cap", "Mid Cap", "Small Cap"):
+        raise ValueError("Invalid market capitalization category")
+    rows = [r for r in universe if r[-1] == category]
     existing = {}
     for path in sorted(root.glob("financials-*.json")):
         existing.update(json.loads(path.read_text()))
