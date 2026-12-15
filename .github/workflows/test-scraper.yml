@@ -146,3 +146,41 @@ jobs:
             exit 1
           fi
           echo 'Independent dataset integration tests passed.'
+  isolated-browser-audit:
+    needs: isolated-dataset-integration
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push' && github.event.head_commit.message == 'Validate isolated screening and Excel in local browser'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: IgnitedMinds-Team/stockanalysis
+          ref: main
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          persist-credentials: false
+          path: private-data
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install browser test dependencies
+        working-directory: private-data
+        run: |
+          npm install --no-save --package-lock=false playwright exceljs@4.4.0 >/dev/null 2>&1
+          npx playwright install --with-deps chromium >/dev/null 2>&1
+      - name: Validate screening and Excel locally
+        working-directory: private-data
+        run: |
+          umask 077
+          log=$(mktemp)
+          trap 'rm -f "$log"' EXIT
+          if ! node scripts/audit-selected-small-cap.mjs >"$log" 2>&1; then
+            grep -Ex 'AUDIT_STAGE_FAILED:(browser-start|screening-results|excel-library|excel-selection|excel-download|excel-parse|worksheet-[0-4])' "$log" || true
+            echo 'Small Cap browser audit failed; private details withheld.'
+            exit 1
+          fi
+          echo 'Small Cap screening and Excel audit passed.'
+          if ! node scripts/test-excel-export.mjs >"$log" 2>&1; then
+            echo 'Themes Excel audit failed; private details withheld.'
+            exit 1
+          fi
+          echo 'Themes Excel audit passed.'
