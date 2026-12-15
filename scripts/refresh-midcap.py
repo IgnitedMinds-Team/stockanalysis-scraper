@@ -9,6 +9,7 @@ companies={}
 for rank,name,isin,symbol,cap,category in universe:
     if category=='Mid Cap' or isin in ids:
         if isin=='INE545A01024': symbol='HEGAM'
+        if isin=='INE726G01019': symbol='ICICILIFE'
         companies[isin]={'ticker':symbol,'isin':isin,'url':'https://www.screener.in/company/'+urllib.parse.quote(symbol,safe='')+'/'}
 for name,isin,symbol in extra:
     companies.setdefault(isin,{'ticker':symbol,'isin':isin,'url':'https://www.screener.in/company/'+urllib.parse.quote(symbol,safe='')+'/'})
