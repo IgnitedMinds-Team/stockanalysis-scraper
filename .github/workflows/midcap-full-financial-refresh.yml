@@ -1,4 +1,4 @@
-name: Midcap full financial refresh
+name: Mid Cap Scraping
 on:
   workflow_dispatch:
 permissions:
