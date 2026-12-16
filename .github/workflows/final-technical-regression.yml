@@ -36,7 +36,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: IgnitedMinds-Team/stockanalysis-scraper
-          ref: 'd8814cef974aeb791317606bb64c339dbee470aa'
+          ref: 'b73c01e555b5d277f35345822e96e5712554d390'
           path: live-scraper
           persist-credentials: false
       - uses: actions/setup-python@v5
@@ -77,7 +77,7 @@ jobs:
            const valid=periods.some(p=>required.every(k=>{const values=metrics.filter(m=>m.period===p&&m.metric===k).map(m=>m.value);return values.length>0&&new Set(values).size===1;}));
            if(['Available','Partial'].includes(row.status))retrieved++;
            if(valid)complete++;
-           console.log(JSON.stringify({ticker:row.ticker,status:row.status,keyPointsPresent:!!row.keyPoints,datedMetricCount:metrics.length,completePackage:valid,missing:required.filter(k=>!metrics.some(m=>m.metric===k))}));
+           console.log(JSON.stringify({ticker:row.ticker,status:row.status,keyPointsPresent:!!row.keyPoints,expansion:row.keyPointsDiagnostics,datedMetricCount:metrics.length,completePackage:valid,missing:required.filter(k=>!metrics.some(m=>m.metric===k))}));
           }
           console.log(JSON.stringify({retrieved,complete,total:result.records.length}));
           if(result.records.length!==7||retrieved!==7||complete!==7)process.exitCode=1;
