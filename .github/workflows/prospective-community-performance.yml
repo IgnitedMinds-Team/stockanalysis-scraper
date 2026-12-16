@@ -1,5 +1,7 @@
-name: Prospective Community Performance (Manual)
+name: Prospective Community Performance
 on:
+  schedule:
+    - cron: '30 11 * * 1-5'
   workflow_dispatch:
 permissions:
   contents: read
@@ -7,7 +9,7 @@ concurrency:
   group: prospective-community-ledger
   cancel-in-progress: false
 jobs:
-  preview:
+  track:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -15,20 +17,43 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: IgnitedMinds-Team/stockanalysis
-          ref: 'e01d584f2ebb91d15f39d1fc3f421f50073cc073'
+          ref: main
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           persist-credentials: false
+      - name: Require merged tracker and disabled automatic deployment
+        id: guard
+        run: |
+          if [ ! -f scripts/test-final-technical-integration.mjs ]; then
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "Tracker not merged; no ledger changes."
+            exit 0
+          fi
+          node --input-type=module -e 'import fs from "node:fs";if(JSON.parse(fs.readFileSync("vercel.json")).git?.deploymentEnabled!==false)throw Error("Automatic deployment is not disabled");'
+          echo "ready=true" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-node@v4
+        if: steps.guard.outputs.ready == 'true'
         with:
           node-version: '22'
-      - run: npm install --no-save --package-lock=false playwright@1.58.2
-      - name: Validate tracker
+      - if: steps.guard.outputs.ready == 'true'
+        run: npm install --no-save --package-lock=false playwright@1.58.2
+      - if: steps.guard.outputs.ready == 'true'
         run: node --test scripts/test-final-technical-integration.mjs
-      - run: npx playwright install --with-deps chromium
-      - name: Prospective ledger dry run
+      - if: steps.guard.outputs.ready == 'true'
+        run: npx playwright install --with-deps chromium
+      - name: Update private ledger
+        if: steps.guard.outputs.ready == 'true'
+        run: node scripts/prediction-performance.mjs
+      - name: Persist ledger only to private main
+        if: steps.guard.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
         run: |
-          cp data/prediction-performance.json "$RUNNER_TEMP/preview-ledger.json"
-          PREDICTION_LEDGER_PATH="$RUNNER_TEMP/preview-ledger.json" node scripts/prediction-performance.mjs
-      - name: Summarize preview without publishing private ledger
-        run: |
-          node --input-type=module -e 'import fs from "node:fs";const a=JSON.parse(fs.readFileSync(process.env.RUNNER_TEMP+"/preview-ledger.json"));const counts={};for(const p of a.predictions){const key=p.horizon+":"+p.status;counts[key]=(counts[key]||0)+1;}console.log(JSON.stringify({updatedAt:a.updatedAt,counts},null,2));'
+          set +x
+          git add -- data/prediction-performance.json
+          if git diff --cached --quiet; then echo "No ledger changes"; exit 0; fi
+          git config user.name "EquiSight tracking"
+          git config user.email "equisight-tracking@users.noreply.github.com"
+          git commit -m "Update prospective conditional scenario ledger [skip ci]" >/dev/null
+          gh auth setup-git >/dev/null 2>&1
+          git push origin HEAD:refs/heads/main
+          echo "Private ledger persisted; no deployment invoked."
