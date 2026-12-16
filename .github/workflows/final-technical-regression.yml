@@ -133,3 +133,43 @@ jobs:
           }
           if(expected.size||retrieved!==4)process.exitCode=1;
           JS
+
+      - name: Private original portfolio reassessment
+        env:
+          PPA_PRIVATE_VALIDATION_INPUT_B64: ${{ secrets.PPA_PRIVATE_VALIDATION_INPUT_B64 }}
+          PRIVATE_REPO_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          work=$(mktemp -d)
+          trap 'rm -rf "$work"' EXIT
+          test -n "$PPA_PRIVATE_VALIDATION_INPUT_B64" || { echo "Private portfolio input unavailable"; exit 1; }
+          printf '%s' "$PPA_PRIVATE_VALIDATION_INPUT_B64" | base64 -d > "$work/input.json"
+          unset PPA_PRIVATE_VALIDATION_INPUT_B64
+          export PPA_PRIVATE_QUIET=1
+          export PPA_PRIVATE_REFRESH_FILE="$work/refresh.json"
+          python - "$work" <<'PY'
+          import os,sys,json,urllib.request,base64,pathlib
+          p=pathlib.Path(sys.argv[1])
+          url='https://api.github.com/repos/IgnitedMinds-Team/stockanalysis/contents/data/portfolio-results/b41ca620-1216-4b47-8a47-543378532183.json?ref=portfolio-runtime-data'
+          req=urllib.request.Request(url,headers={'Authorization':'Bearer '+os.environ['PRIVATE_REPO_TOKEN'],'Accept':'application/vnd.github+json'})
+          with urllib.request.urlopen(req,timeout=60) as response:
+              data=json.load(response)
+          (p/'refresh.json').write_bytes(base64.b64decode(data['content']))
+          PY
+          # Never expose private holdings or financial evidence in public logs.
+          env -u PRIVATE_REPO_TOKEN node scripts/run-ppa-private-validation.mjs "$work/input.json" "$work/report.json" >"$work/validation.log" 2>&1 || { echo "Private portfolio validation failed; private logs withheld"; exit 1; }
+          python - "$work" <<'PY'
+          import os,sys,json,urllib.request,base64,pathlib
+          p=pathlib.Path(sys.argv[1])
+          report=json.loads((p/'report.json').read_text())
+          if report['holdings']!=47 or not report['totalsMatch']:
+              raise SystemExit('Portfolio identity count or reconciliation failed')
+          path='data/ppa-validation-results/'+os.environ['GITHUB_RUN_ID']+'-'+os.environ['GITHUB_RUN_ATTEMPT']+'.json'
+          body=json.dumps({'message':'Private portfolio reassessment report','branch':'portfolio-runtime-data','content':base64.b64encode((p/'report.json').read_bytes()).decode()}).encode()
+          req=urllib.request.Request('https://api.github.com/repos/IgnitedMinds-Team/stockanalysis/contents/'+path,data=body,method='PUT',headers={'Authorization':'Bearer '+os.environ['PRIVATE_REPO_TOKEN'],'Accept':'application/vnd.github+json','Content-Type':'application/json'})
+          with urllib.request.urlopen(req,timeout=60) as response:
+              assert response.status==201
+          print('Private reassessment report saved; no customer data published.')
+          PY
