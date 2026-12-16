@@ -12,7 +12,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: IgnitedMinds-Team/stockanalysis
-          ref: 'f518d303822f53ec24a08ba31f1b315fa7cab6ee'
+          ref: 'd9edbdf1d9271499f36e577f0f6986e54841cdbd'
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           persist-credentials: false
       - uses: actions/setup-node@v4
