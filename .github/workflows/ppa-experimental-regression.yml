@@ -58,13 +58,7 @@ jobs:
               failed=1
             fi
             if [[ "$test" == */test-portfolio-decisions.mjs ]]; then
-              python3 -c 'import json,sys; allowed={"Hold","Sell","Partial Profit Booking","Average","Add more","Hold To Recover","Good","Poor","Review required"}; lines=open(sys.argv[1],errors="replace"); 
-              for line in lines:
-               try:
-                x=json.loads(line.strip().lstrip("# "))
-                if isinstance(x,dict) and x.get("expected") in allowed:
-                 print("DECISION",json.dumps({k:x[k] for k in ("expected","actual","quality") if x.get(k) in allowed}))
-               except (ValueError,TypeError): pass' /tmp/ppa-test.log
+              python3 -c 'import re,sys; s=open(sys.argv[1],errors="replace").read(); allowed="Hold|Sell|Partial Profit Booking|Average|Add more|Hold To Recover|Good|Poor|Review required"; print("\n".join("DECISION "+k+"="+v for k,v in re.findall(r"\"(expected|actual|quality)\"\s*:\s*\"("+allowed+r")\"",s)))' /tmp/ppa-test.log || true
             fi
             rm -f /tmp/ppa-test.log
           done
