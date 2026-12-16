@@ -22,7 +22,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: IgnitedMinds-Team/stockanalysis
-          ref: c549115e2664c2858320f7e01c564c5c51a0f346
+          ref: 3217a4e031c7975f3f40bd3f44161e9bb0208052
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           persist-credentials: false
       - uses: actions/setup-node@v4
@@ -171,6 +171,19 @@ jobs:
           await fs.writeFile(dir+'/report.json',JSON.stringify(report,null,2),{mode:0o600});
           JS
           fi
+          if env -u PPA_PUBLISH_TOKEN -u SCREENER_PLAYWRIGHT_STATE_B64 node scripts/run-ppa-live-excel-check.mjs "$work/report.json" "$work/excel-check.json" >"$work/excel-check.log" 2>&1; then
+            echo "Actual portfolio fallback workbook read-back passed."
+          else
+            echo "Actual portfolio workbook read-back failed; private diagnostics withheld."
+            touch "$work/excel-failed"
+          fi
+          node --input-type=module >"$work/excel-merge.log" 2>&1 <<'JS'
+          import fs from 'node:fs/promises';
+          const dir=process.env.PPA_WORK;
+          const report=JSON.parse(await fs.readFile(dir+'/report.json','utf8'));
+          report.excelValidation=await fs.readFile(dir+'/excel-check.json','utf8').then(JSON.parse).catch(()=>({passed:false,scope:'actual live report fallback workbook',failure:'Private read-back failed'}));
+          await fs.writeFile(dir+'/report.json',JSON.stringify(report,null,2),{mode:0o600});
+          JS
           # Restore only the repository token for publication, without passing it to the analysis process.
           export PRIVATE_REPO_TOKEN="${PPA_PUBLISH_TOKEN}"
           unset PPA_PUBLISH_TOKEN
@@ -189,4 +202,4 @@ jobs:
             exit 1
           fi
           echo "Detailed report saved to the private runtime-data branch."
-          if test -f "$work/reconciliation-failed" || test -f "$work/recovery-failed" || test -f "$work/priority-failed"; then exit 1; fi
+          if test -f "$work/reconciliation-failed" || test -f "$work/recovery-failed" || test -f "$work/priority-failed" || test -f "$work/excel-failed"; then exit 1; fi
