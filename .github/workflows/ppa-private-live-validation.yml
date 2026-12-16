@@ -22,12 +22,22 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: IgnitedMinds-Team/stockanalysis
-          ref: 589401cb2b6815f9003d13511b4176998ef509f2
+          ref: 5f8065554f5439edf86d67686144e7d80950bc2c
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: Install workbook test dependency
+        run: npm install --no-save --package-lock=false --ignore-scripts exceljs@4.4.0
+      - name: Require consolidated regression suite before accessing private input
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --check lib/paid-portfolio.js
+          node --check lib/portfolio-decisions.js
+          node --test scripts/test-ppa-certification.mjs scripts/test-ppa-sector-evidence.mjs scripts/test-ppa-sector-score.mjs scripts/test-ppa-distress.mjs scripts/test-ppa-corporate-actions.mjs scripts/test-ppa-calculations.mjs scripts/test-ppa-backtest.mjs scripts/test-ppa-outcome-model.mjs scripts/test-ppa-scalability.mjs scripts/test-ppa-release.mjs scripts/test-ppa-broker-reconciliation.mjs scripts/test-ppa-decisions.mjs >"$RUNNER_TEMP/ppa-regression.tap" 2>&1 || { echo "Regression suite failed; private input not accessed. Run broker reconciliation workflow for synthetic test details."; exit 1; }
+          echo "Consolidated regression suite passed."
       - name: Validate private input, run financial analysis and save private report
         shell: bash
         env:
