@@ -11,6 +11,12 @@ LABELS = {
     "debt_equity": re.compile(r"^debt\s*(?:to|/)\s*equity$", re.I),
     "industry_pe": re.compile(r"^industry\s*p\s*/?\s*e$", re.I),
 }
+OPTIONAL_LABELS = {
+    "enterprise_value": re.compile(r"^enterprise\s+value$", re.I),
+    "ev_ebitda": re.compile(r"^(?:ev|enterprise\s+value)\s*/\s*ebitda$", re.I),
+    "cash_equivalents": re.compile(r"^cash\s+(?:and|&)\s+cash\s+equivalents$", re.I),
+}
+AMOUNT = re.compile(r"^\s*(?:₹|INR|Rs\.?)?\s*([-+]?(?:\d+(?:,\d+)*(?:\.\d+)?|\d*\.\d+))\s*(?:Cr\.?|crore)\s*$", re.I)
 NUMBER = re.compile(r"^[-+]?(?:\d+(?:,\d{3})*(?:\.\d+)?|\d*\.\d+)\s*(?:%|x)?$", re.I)
 
 
@@ -20,18 +26,20 @@ def parse_ratio_rows(rows):
     rows = [{"label": "PEG Ratio", "value": "0.94"}, ...] captured
     from two separate, paired DOM nodes under #top-ratios li.
     """
-    matches = {key: [] for key in LABELS}
+    patterns = {**LABELS, **OPTIONAL_LABELS}
+    matches = {key: [] for key in patterns}
     failures = []
     for row in rows:
         label = " ".join(str(row.get("label") or "").split())
         raw = str(row.get("value") or "").strip().replace("\u2212", "-")
-        for key, pattern in LABELS.items():
+        for key, pattern in patterns.items():
             if not pattern.fullmatch(label):
                 continue
-            if not NUMBER.fullmatch(raw):
+            amount = AMOUNT.fullmatch(raw) if key in ("enterprise_value", "cash_equivalents") else None
+            if (key in ("enterprise_value", "cash_equivalents") and not amount) or (key not in ("enterprise_value", "cash_equivalents") and not NUMBER.fullmatch(raw)):
                 failures.append({"metric": key, "reason": "Non-numeric or mixed value for exact label"})
                 continue
-            value = float(raw.rstrip(" %xX").replace(",", ""))
+            value = float((amount.group(1) if amount else raw.rstrip(" %xX")).replace(",", ""))
             if not math.isfinite(value):
                 failures.append({"metric": key, "reason": "Non-finite ratio"})
                 continue
@@ -39,10 +47,12 @@ def parse_ratio_rows(rows):
     result = {}
     for key, candidates in matches.items():
         if len(candidates) != 1:
+            if key in OPTIONAL_LABELS and not candidates:
+                continue
             failures.append({"metric": key, "reason": "Missing or ambiguous exact Screener.in ratio label", "matched_rows": len(candidates)})
             continue
         value, label, raw = candidates[0]
-        if key != "peg" and value < 0:
+        if key not in ("peg", "enterprise_value", "ev_ebitda") and value < 0:
             failures.append({"metric": key, "reason": "Negative nonsensical non-PEG ratio"})
             continue
         result[key] = {"value": value, "label": label, "raw": raw}
