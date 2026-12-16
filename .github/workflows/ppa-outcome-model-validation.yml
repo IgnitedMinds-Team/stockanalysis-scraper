@@ -1,0 +1,41 @@
+name: PPA Independent Outcome Model Validation (Manual)
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  validation:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: IgnitedMinds-Team/stockanalysis
+          ref: c4ffb957e87b1c5e77218fea825105c8dafc8ce2
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Syntax and consolidated synthetic tests
+        shell: bash
+        run: |
+          mkdir -p ppa-ml-results
+          set -o pipefail
+          node --check lib/portfolio-outcome-model.js
+          node --test scripts/test-ppa-certification.mjs scripts/test-ppa-sector-evidence.mjs scripts/test-ppa-sector-score.mjs scripts/test-ppa-distress.mjs scripts/test-ppa-corporate-actions.mjs scripts/test-ppa-calculations.mjs scripts/test-ppa-backtest.mjs scripts/test-ppa-outcome-model.mjs | tee ppa-ml-results/tests.tap
+      - name: Evaluate available historical outcomes
+        run: node scripts/run-ppa-outcome-model.mjs
+      - name: Report aggregate status only
+        if: always()
+        run: |
+          node -e "const fs=require('fs');const p='ppa-ml-results/status.json';if(fs.existsSync(p)){const r=JSON.parse(fs.readFileSync(p));console.log(JSON.stringify({status:r.status,certified:r.certified,activationAllowed:r.policy.activationAllowed}));}else{console.log('Validation report unavailable');}"
+      - name: Upload synthetic test results only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ppa-ml-tests-${{ github.run_id }}
+          path: ppa-ml-results/tests.tap
+          if-no-files-found: warn
+          retention-days: 30
