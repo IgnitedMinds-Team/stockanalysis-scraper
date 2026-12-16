@@ -9,7 +9,7 @@ concurrency:
 jobs:
   preview:
     if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -22,9 +22,9 @@ jobs:
         with:
           node-version: '22'
       - run: npm install --no-save --package-lock=false playwright@1.58.2
-      - run: npx playwright install --with-deps chromium
       - name: Validate tracker
         run: node --test scripts/test-final-technical-integration.mjs
+      - run: npx playwright install --with-deps chromium
       - name: Prospective ledger dry run
         run: |
           cp data/prediction-performance.json "$RUNNER_TEMP/preview-ledger.json"
