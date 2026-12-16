@@ -1,0 +1,38 @@
+name: PPA Experimental Regression
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/ppa-experimental-regression.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: IgnitedMinds-Team/stockanalysis
+          ref: 5d26a2aefcfd5a6e3065a365a1145d61dc8626c6
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Install test dependencies
+        run: npm install --no-save --package-lock=false exceljs@4.4.0
+      - name: Run private regression suite
+        shell: bash
+        run: |
+          failed=0
+          for test in scripts/test-portfolio-*.mjs scripts/test-ppa-*.mjs; do
+            if node "$test" > /tmp/ppa-test.log 2>&1; then
+              echo "PASS $(basename "$test")" | tee -a "$GITHUB_STEP_SUMMARY"
+            else
+              echo "FAIL $(basename "$test")" | tee -a "$GITHUB_STEP_SUMMARY"
+              failed=1
+            fi
+            rm -f /tmp/ppa-test.log
+          done
+          exit "$failed"
