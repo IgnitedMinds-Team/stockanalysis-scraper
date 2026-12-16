@@ -91,38 +91,65 @@ async def main():
                         ratios=await page.locator("#top-ratios li").evaluate_all("""items=>items.map(li=>[li.querySelector('.name')?.textContent?.trim()||'',li.querySelector('.number')?.textContent?.trim()||'']).filter(x=>x[0]&&x[1])""")
                         tables=await page.evaluate("""()=>['quarters','profit-loss','balance-sheet','cash-flow','ratios','shareholding','peers'].flatMap(id=>{const t=document.querySelector('#'+id+' table');if(!t)return [];const rows=Array.from(t.rows,r=>Array.from(r.cells,c=>c.innerText.trim()));return rows.length>1?[{id,headers:rows[0],rows:rows.slice(1)}]:[]})""")
                         about=await page.locator(".company-profile .about p").all_text_contents()
-                        # Locate the visible Key Points heading, independent of CSS class names.
+                        # Keep preview and expanded wiki text separate until the expanded content is loaded.
                         async def read_key_points():
-                            return await page.evaluate("""()=>{
-                              const clean=s=>s.replace(/\\[[0-9]+\\]/g,'').trim();
+                            return await page.evaluate(r"""()=>{
+                              const clean=s=>s.replace(/\[[0-9]+\]/g,'').trim();
                               const heads=Array.from(document.querySelectorAll('h1,h2,h3,h4,h5,h6,strong,b,p,div,span')).filter(e=>e.children.length===0&&/^key points$/i.test(e.textContent.trim()));
                               const result=[];
                               for(const h of heads){
                                 let node=h;
-                                for(let depth=0;node&&depth<5;depth++,node=node.parentElement){
+                                for(let depth=0;node&&depth<6;depth++,node=node.parentElement){
                                   const raw=node.innerText||node.textContent||'';
-                                  const match=raw.match(/(?:^|\\n)\\s*Key Points\\s*\\n([\\s\\S]+)/i);
+                                  const match=raw.match(/(?:^|\n)\s*Key Points\s*\n([\s\S]+)/i);
                                   if(!match)continue;
-                                  const value=clean(match[1].split(/\\n\\s*(?:Read More|Read Less|Market Cap|Current Price|Peer comparison|Website|About)\\s*(?:\\n|$)/i)[0]);
-                                  if(value&&value.length<50000){result.push(value);break;}
+                                  const value=clean(match[1].split(/\n\s*(?:Read More|Read Less|Market Cap|Current Price|Peer comparison|Website|About)\s*(?:\n|$)/i)[0]);
+                                  if(value&&value.length<50000)result.push(value);
+                                  if(node.querySelector('table,#top-ratios')||raw.length>50000)break;
                                 }
                               }
-                              return [...new Set(result)];
+                              return [...new Set(result)].sort((a,b)=>b.length-a.length).slice(0,1);
                             }""")
                         key_points=await read_key_points()
+                        preview_length=sum(map(len,key_points))
+                        expansion={"previewChars":preview_length,"controlFound":False,"clicked":False,"expandedChars":0,"expandedDialog":False}
                         try:
-                            more=page.get_by_text(re.compile(r"^\\s*read more\\s*$",re.I)).first
-                            if await more.count() and await more.is_visible():
-                                await more.click(timeout=3000)
-                                try:
-                                    await page.wait_for_function("""()=>Array.from(document.querySelectorAll('dialog,[role=dialog],.modal')).some(e=>e.getBoundingClientRect().width>0&&e.innerText.includes('Key Points'))""",timeout=3000)
-                                except Exception:
-                                    pass
-                                extra=await read_key_points()
-                                key_points=list(dict.fromkeys([*key_points,*extra]))
+                            # Choose the Read More control nearest the Key Points heading.
+                            control=await page.evaluate(r"""()=>{
+                              const headings=Array.from(document.querySelectorAll('h1,h2,h3,h4,h5,h6,strong,b,p,div,span')).filter(e=>!e.children.length&&/^key points$/i.test(e.textContent.trim()));
+                              for(const h of headings){
+                                let n=h.parentElement;
+                                for(let d=0;n&&d<7;d++,n=n.parentElement){
+                                  const btn=Array.from(n.querySelectorAll('button,a,[role=button]')).find(e=>/^read more\s*$/i.test(e.textContent.trim())&&e.getClientRects().length);
+                                  if(btn){btn.setAttribute('data-ppa-keypoints-expand','true');return true;}
+                                }
+                              }
+                              return false;
+                            }""")
+                            expansion["controlFound"]=bool(control)
+                            if control:
+                                await page.locator("[data-ppa-keypoints-expand=true]").click(timeout=5000)
+                                expansion["clicked"]=True
+                                # The expanded wiki can be a dialog with no repeated Key Points heading.
+                                # Only collect visible dialog bodies or a genuinely enlarged Key Points block.
+                                for _ in range(12):
+                                    await page.wait_for_timeout(500)
+                                    dialogs=await page.evaluate(r"""()=>{
+                                      const nodes=Array.from(document.querySelectorAll('dialog,[role=dialog],.modal,.modal-content,.modal-body'));
+                                      return [...new Set(nodes.filter(e=>e.getClientRects().length&&getComputedStyle(e).visibility!=='hidden').map(e=>(e.innerText||'').trim()).filter(t=>t.length>80&&t.length<50000))].sort((a,b)=>b.length-a.length).slice(0,1);
+                                    }""")
+                                    extra=await read_key_points()
+                                    if dialogs and len(dialogs[0])>preview_length:
+                                        key_points=dialogs
+                                        expansion["expandedDialog"]=True
+                                        break
+                                    if extra and len(extra[0])>preview_length+40:
+                                        key_points=extra
+                                        break
+                                expansion["expandedChars"]=sum(map(len,key_points))
                         except Exception:
                             pass
-                        candidate={"ratios":ratios,"tables":tables,"source":page.url,"keyPoints":"\n".join(key_points)[:50000]}
+                        candidate={"ratios":ratios,"tables":tables,"source":page.url,"keyPoints":"\n".join(key_points)[:50000],"keyPointsDiagnostics":expansion}
                         if about:candidate["company_about"]=re.sub(r"https?://[^\s]+","", " ".join(" ".join(about).split())).strip()
                         has_annual=any(t["id"]=="profit-loss" and any(re.match(r"^Net Profit",r[0],re.I) for r in t["rows"] if r) for t in tables)
                         score=(100 if has_annual else 0)+len(ratios)+len(tables)
