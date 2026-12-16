@@ -22,7 +22,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: IgnitedMinds-Team/stockanalysis
-          ref: 5f8065554f5439edf86d67686144e7d80950bc2c
+          ref: a666a20f082812a63bcd6be4741915f04ce671fb
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           persist-credentials: false
       - uses: actions/setup-node@v4
@@ -36,8 +36,20 @@ jobs:
           set -euo pipefail
           node --check lib/paid-portfolio.js
           node --check lib/portfolio-decisions.js
-          node --test scripts/test-ppa-certification.mjs scripts/test-ppa-sector-evidence.mjs scripts/test-ppa-sector-score.mjs scripts/test-ppa-distress.mjs scripts/test-ppa-corporate-actions.mjs scripts/test-ppa-calculations.mjs scripts/test-ppa-backtest.mjs scripts/test-ppa-outcome-model.mjs scripts/test-ppa-scalability.mjs scripts/test-ppa-release.mjs scripts/test-ppa-broker-reconciliation.mjs scripts/test-ppa-decisions.mjs >"$RUNNER_TEMP/ppa-regression.tap" 2>&1 || { echo "Regression suite failed; private input not accessed. Run broker reconciliation workflow for synthetic test details."; exit 1; }
+          node --test scripts/test-ppa-certification.mjs scripts/test-ppa-sector-evidence.mjs scripts/test-ppa-sector-score.mjs scripts/test-ppa-distress.mjs scripts/test-ppa-corporate-actions.mjs scripts/test-ppa-calculations.mjs scripts/test-ppa-backtest.mjs scripts/test-ppa-outcome-model.mjs scripts/test-ppa-scalability.mjs scripts/test-ppa-release.mjs scripts/test-ppa-broker-reconciliation.mjs scripts/test-ppa-decisions.mjs scripts/test-ppa-recovery.mjs >"$RUNNER_TEMP/ppa-regression.tap" 2>&1 || { echo "Regression suite failed; private input not accessed. Run broker reconciliation workflow for synthetic test details."; exit 1; }
           echo "Consolidated regression suite passed."
+      - name: Checkout existing authenticated scraper
+        uses: actions/checkout@v4
+        with:
+          path: recovery-scraper
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install authenticated browser dependencies
+        run: |
+          python -m pip install playwright
+          python -m playwright install --with-deps chromium
       - name: Validate private input, run financial analysis and save private report
         shell: bash
         env:
@@ -45,6 +57,8 @@ jobs:
           PPA_INPUT_B64: ${{ secrets.PPA_PRIVATE_VALIDATION_INPUT_B64 }}
           REFRESH_ID: ${{ inputs.refresh_id }}
           PPA_PRIVATE_QUIET: '1'
+          SCREENER_PLAYWRIGHT_STATE_B64: ${{ secrets.SCREENER_PLAYWRIGHT_STATE_B64 }}
+          SCREENER_AUTOMATION_AUTHORIZED: ${{ vars.SCREENER_AUTOMATION_AUTHORIZED }}
           PPA_PUBLISH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
         run: |
           set -euo pipefail
@@ -72,7 +86,8 @@ jobs:
           fi
           unset PPA_INPUT_B64 PRIVATE_REPO_TOKEN REFRESH_ID
           if test -f "$work/refresh.json"; then export PPA_PRIVATE_REFRESH_FILE="$work/refresh.json"; fi
-          if env -u PPA_PUBLISH_TOKEN node scripts/run-ppa-private-validation.mjs "$work/input.json" "$work/report.json" >"$work/analysis.log" 2>&1; then
+          export PPA_RECOVERY_REQUEST_FILE="$work/request.json"
+          if env -u PPA_PUBLISH_TOKEN -u SCREENER_PLAYWRIGHT_STATE_B64 node scripts/run-ppa-private-validation.mjs "$work/input.json" "$work/report.json" >"$work/analysis.log" 2>&1; then
             echo "Private analysis completed."
           elif test -s "$work/report.json"; then
             echo "Private analysis completed with reconciliation failures."
@@ -80,6 +95,63 @@ jobs:
           else
             echo "Private analysis failed; raw diagnostics withheld."
             exit 1
+          fi
+          unset PPA_RECOVERY_REQUEST_FILE
+          if test ! -f "$work/reconciliation-failed" && test -s "$work/request.json"; then
+            if ! node --input-type=module >"$work/recovery-setup.log" 2>&1 <<'JS'
+          import fs from 'node:fs/promises';
+          const dir=process.env.PPA_WORK;
+          const request=JSON.parse(await fs.readFile(dir+'/request.json','utf8'));
+          if(!/^[a-f0-9-]{36}$/.test(request.request_id)||!Array.isArray(request.companies))throw Error('Invalid recovery request');
+          await fs.mkdir(dir+'/data/portfolio-requests',{recursive:true,mode:0o700});
+          await fs.writeFile(dir+'/data/portfolio-requests/'+request.request_id+'.json',JSON.stringify(request),{mode:0o600,flag:'wx'});
+          await fs.writeFile(dir+'/request-id',request.request_id,{mode:0o600});
+          await fs.writeFile(dir+'/count',String(request.companies.length),{mode:0o600});
+          JS
+            then
+              echo "Recovery setup failed; baseline report retained."
+              touch "$work/recovery-failed"
+            elif test "$(cat "$work/count")" != 0; then
+              if test "${SCREENER_AUTOMATION_AUTHORIZED:-}" = true && test -n "${SCREENER_PLAYWRIGHT_STATE_B64:-}"; then
+                export REQUEST_ID="$(cat "$work/request-id")"
+                if env -u PPA_PUBLISH_TOKEN timeout 35m python recovery-scraper/scripts/refresh-portfolio-financials.py "$work" >"$work/scrape.log" 2>&1; then
+                  export PPA_PRIVATE_REFRESH_FILE="$work/data/portfolio-results/$REQUEST_ID.json"
+                  unset SCREENER_PLAYWRIGHT_STATE_B64 REQUEST_ID
+                  if env -u PPA_PUBLISH_TOKEN node scripts/run-ppa-private-validation.mjs "$work/input.json" "$work/recovered.json" >"$work/reanalysis.log" 2>&1; then
+                    echo "Targeted recovery and reanalysis completed."
+                  else
+                    echo "Reanalysis failed; baseline report retained."
+                    touch "$work/recovery-failed"
+                  fi
+                else
+                  echo "Authenticated recovery failed or timed out; baseline report retained."
+                  touch "$work/recovery-failed"
+                fi
+              else
+                echo "Authenticated recovery not configured or authorized; baseline report retained."
+                touch "$work/recovery-failed"
+              fi
+            else
+              echo "No eligible financial recovery requests."
+            fi
+          fi
+          unset SCREENER_PLAYWRIGHT_STATE_B64 REQUEST_ID PPA_PRIVATE_REFRESH_FILE
+          if test -s "$work/recovered.json" && test ! -f "$work/recovery-failed"; then
+            if ! node --input-type=module >"$work/compare.log" 2>&1 <<'JS'
+          import fs from 'node:fs/promises';
+          const dir=process.env.PPA_WORK;
+          const a=JSON.parse(await fs.readFile(dir+'/report.json','utf8')),b=JSON.parse(await fs.readFile(dir+'/recovered.json','utf8'));
+          const before=new Map(a.rows.map(r=>[r.key,r]));
+          const lost=b.rows.some(r=>!before.has(r.key)||Object.keys(r.checks).some(k=>before.get(r.key).checks[k]===true&&r.checks[k]!==true));
+          const accept=b.holdings===a.holdings&&b.totalsMatch&&!lost&&b.counts.financialCoverage>=a.counts.financialCoverage;
+          const chosen=accept?b:a;
+          chosen.recoveryComparison={accepted:accept,before:a.counts,after:b.counts,reason:accept?'No previously verified checks lost':'Evidence regression detected; baseline retained'};
+          await fs.writeFile(dir+'/report.json',JSON.stringify(chosen,null,2),{mode:0o600});
+          JS
+            then
+              echo "Recovery comparison failed; private diagnostics withheld."
+              exit 1
+            fi
           fi
           # Restore only the repository token for publication, without passing it to the analysis process.
           export PRIVATE_REPO_TOKEN="${PPA_PUBLISH_TOKEN}"
@@ -99,4 +171,4 @@ jobs:
             exit 1
           fi
           echo "Detailed report saved to the private runtime-data branch."
-          if test -f "$work/reconciliation-failed"; then exit 1; fi
+          if test -f "$work/reconciliation-failed" || test -f "$work/recovery-failed"; then exit 1; fi
