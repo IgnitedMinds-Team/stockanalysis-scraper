@@ -118,6 +118,8 @@ async def main():
                                 fields['peg_verification_status']='Verified Screener.in displayed PEG' if value>=0 else 'Negative PEG explicitly displayed; excluded from valuation scoring'
                             else:
                                 fields[key]=value
+                                if key not in KEYS:
+                                    fields[key+'_proof']={**proof,'source':page.url,'checked':stamp}
                         if 'peg' not in extracted:
                             # A successful authenticated page without PEG invalidates an old
                             # unverified PEG. Never retain a previously mistaken value.
@@ -136,7 +138,7 @@ async def main():
                 if completed==len(rows) or done%5==0:
                     if issue is None:issue=await asyncio.to_thread(find_issue)
                     await asyncio.to_thread(progress,issue,completed,name)
-                verified=len(extracted)
+                verified=sum(k in extracted for k in KEYS)
                 if verified==3:success_count+=1
                 elif verified:partial_count+=1
                 else:failed_count+=1
