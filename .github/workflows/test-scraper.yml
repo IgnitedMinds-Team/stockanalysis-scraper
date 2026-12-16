@@ -2,17 +2,18 @@ name: Scraper parser tests
 on:
   push:
     branches: [main]
+    paths: ['scripts/**', 'requirements*.txt', '.github/workflows/test-scraper.yml']
   workflow_dispatch:
     inputs:
-      validate_private_migration:
-        description: Run read-only migration validation against private financial records
+      browser_audit:
+        description: Run full screening, Excel and portfolio browser audit
         type: boolean
         default: false
 permissions:
   contents: read
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
         with:
@@ -22,106 +23,10 @@ jobs:
           python-version: '3.12'
       - run: python -m unittest discover -s scripts -p 'test_*.py' -v
       - run: python -m compileall -q scripts
-  validate-private-migration:
-    needs: test
-    if: github.ref == 'refs/heads/main' && (inputs.validate_private_migration == true || github.event.head_commit.message == 'Enable read-only private dataset migration validation')
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-          path: scraper
-      - uses: actions/checkout@v4
-        with:
-          repository: IgnitedMinds-Team/stockanalysis
-          ref: main
-          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
-          persist-credentials: false
-          path: private-data
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - name: Validate migration without publishing private records
-        shell: bash
-        run: |
-          set -euo pipefail
-          umask 077
-          stage="$(mktemp -d)"
-          trap 'rm -rf "$stage"' EXIT
-          if ! python scraper/scripts/partition_market_cap_datasets.py private-data/market-cap "$stage/datasets" >"$stage/report" 2>&1; then
-            echo "Private migration validation failed; no data was published."
-            exit 1
-          fi
-          test -s "$stage/datasets/migration-report.json"
-          test -s "$stage/datasets/large-cap/index.json"
-          test -s "$stage/datasets/mid-cap/index.json"
-          test -s "$stage/datasets/small-cap/index.json"
-          git -C private-data diff --quiet
-          echo "Private migration validation passed; no data was published."
-  persist-private-migration:
-    needs: test
-    if: github.ref == 'refs/heads/main' && github.event_name == 'push' && github.event.head_commit.message == 'Persist validated isolated market-cap datasets'
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    concurrency:
-      group: private-dataset-migration
-      cancel-in-progress: false
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-          path: scraper
-      - uses: actions/checkout@v4
-        with:
-          repository: IgnitedMinds-Team/stockanalysis
-          ref: main
-          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
-          persist-credentials: false
-          path: private-data
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - name: Generate and verify private datasets
-        shell: bash
-        run: |
-          set -euo pipefail
-          umask 077
-          python -c 'import json; assert json.load(open("private-data/vercel.json"))["git"]["deploymentEnabled"] is False'
-          stage="$(mktemp -d)"
-          trap 'rm -rf "$stage"' EXIT
-          test ! -e private-data/datasets
-          if ! python scraper/scripts/partition_market_cap_datasets.py private-data/market-cap "$stage/datasets" >"$stage/report" 2>&1; then
-            echo "Migration failed; no data published."
-            exit 1
-          fi
-          for scope in large-cap mid-cap small-cap; do
-            test -s "$stage/datasets/$scope/index.json"
-          done
-          test -s "$stage/datasets/migration-report.json"
-          git -C private-data diff --quiet
-          mv "$stage/datasets" private-data/datasets
-      - name: Commit only migrated datasets to private main
-        working-directory: private-data
-        env:
-          GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          umask 077
-          exec >/dev/null 2>&1
-          git add -- datasets/
-          test -n "$(git diff --cached --name-only)"
-          git diff --cached --name-only | awk '!/^datasets\// {exit 1}'
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git commit -qm 'Persist isolated Large Cap, Mid Cap and Small Cap datasets'
-          gh auth setup-git
-          git push https://github.com/IgnitedMinds-Team/stockanalysis.git HEAD:main
   isolated-dataset-integration:
     needs: test
     if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -146,36 +51,10 @@ jobs:
             exit 1
           fi
           echo 'Independent dataset integration tests passed.'
-  community-historical-backtest:
-    needs: isolated-dataset-integration
-    if: github.ref == 'refs/heads/main' && github.event_name == 'push' && github.event.head_commit.message == 'Run real Indian stock community historical backtest'
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          repository: IgnitedMinds-Team/stockanalysis
-          ref: main
-          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
-          persist-credentials: false
-          path: private-data
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-      - name: Evaluate public historical prices
-        working-directory: private-data
-        run: |
-          umask 077
-          log=$(mktemp)
-          trap 'rm -f "$log"' EXIT
-          rc=0
-          node scripts/run-community-backtest.mjs >"$log" 2>&1 || rc=$?
-          grep '^COMMUNITY_BACKTEST_RESULT ' "$log" || true
-          exit "$rc"
   isolated-browser-audit:
     needs: isolated-dataset-integration
-    if: github.ref == 'refs/heads/main' && github.event_name == 'push' && (github.event.head_commit.message == 'Validate isolated screening and Excel in local browser' || github.event.head_commit.message == 'Validate Large and Mid Cap browser screening and exports' || github.event.head_commit.message == 'Validate private portfolio browser import and evidence guard')
-    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.browser_audit == true
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
