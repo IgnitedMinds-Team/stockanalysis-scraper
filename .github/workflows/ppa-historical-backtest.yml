@@ -1,0 +1,42 @@
+name: PPA Historical Recommendation Backtesting (Manual)
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  backtest:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: IgnitedMinds-Team/stockanalysis
+          ref: 'f518d303822f53ec24a08ba31f1b315fa7cab6ee'
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Syntax and consolidated synthetic tests
+        shell: bash
+        run: |
+          mkdir -p ppa-backtest-results
+          set -o pipefail
+          node --check lib/portfolio-backtest.js
+          node --test scripts/test-ppa-certification.mjs scripts/test-ppa-sector-evidence.mjs scripts/test-ppa-sector-score.mjs scripts/test-ppa-distress.mjs scripts/test-ppa-corporate-actions.mjs scripts/test-ppa-calculations.mjs scripts/test-ppa-backtest.mjs | tee ppa-backtest-results/tests.tap
+      - name: Evaluate available historical decisions
+        run: node scripts/run-ppa-backtest.mjs
+      - name: Upload aggregate status and synthetic tests
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ppa-backtest-${{ github.run_id }}
+          path: |
+            ppa-backtest-results/tests.tap
+          if-no-files-found: warn
+          retention-days: 30
+      - name: Report historical data availability without exposing private holdings
+        if: always()
+        run: |
+          node -e "const fs=require('fs');const p='ppa-backtest-results/report.json';if(fs.existsSync(p)){const r=JSON.parse(fs.readFileSync(p));console.log(JSON.stringify({status:r.status,certified:r.certified,evaluated:r.evaluated??null}));}else{console.log('Historical report unavailable');}"
