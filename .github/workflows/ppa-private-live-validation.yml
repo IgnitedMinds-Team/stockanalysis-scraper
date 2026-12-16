@@ -22,7 +22,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: IgnitedMinds-Team/stockanalysis
-          ref: a666a20f082812a63bcd6be4741915f04ce671fb
+          ref: c189146ad2a15370177bd3e5e221baa78b6344b1
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           persist-credentials: false
       - uses: actions/setup-node@v4
@@ -36,7 +36,7 @@ jobs:
           set -euo pipefail
           node --check lib/paid-portfolio.js
           node --check lib/portfolio-decisions.js
-          node --test scripts/test-ppa-certification.mjs scripts/test-ppa-sector-evidence.mjs scripts/test-ppa-sector-score.mjs scripts/test-ppa-distress.mjs scripts/test-ppa-corporate-actions.mjs scripts/test-ppa-calculations.mjs scripts/test-ppa-backtest.mjs scripts/test-ppa-outcome-model.mjs scripts/test-ppa-scalability.mjs scripts/test-ppa-release.mjs scripts/test-ppa-broker-reconciliation.mjs scripts/test-ppa-decisions.mjs scripts/test-ppa-recovery.mjs >"$RUNNER_TEMP/ppa-regression.tap" 2>&1 || { echo "Regression suite failed; private input not accessed. Run broker reconciliation workflow for synthetic test details."; exit 1; }
+          node --test scripts/test-ppa-certification.mjs scripts/test-ppa-sector-evidence.mjs scripts/test-ppa-sector-score.mjs scripts/test-ppa-distress.mjs scripts/test-ppa-corporate-actions.mjs scripts/test-ppa-calculations.mjs scripts/test-ppa-backtest.mjs scripts/test-ppa-outcome-model.mjs scripts/test-ppa-scalability.mjs scripts/test-ppa-release.mjs scripts/test-ppa-broker-reconciliation.mjs scripts/test-ppa-decisions.mjs scripts/test-ppa-recovery.mjs scripts/test-ppa-official-disclosures.mjs >"$RUNNER_TEMP/ppa-regression.tap" 2>&1 || { echo "Regression suite failed; private input not accessed. Run broker reconciliation workflow for synthetic test details."; exit 1; }
           echo "Consolidated regression suite passed."
       - name: Checkout existing authenticated scraper
         uses: actions/checkout@v4
@@ -86,6 +86,7 @@ jobs:
           fi
           unset PPA_INPUT_B64 PRIVATE_REPO_TOKEN REFRESH_ID
           if test -f "$work/refresh.json"; then export PPA_PRIVATE_REFRESH_FILE="$work/refresh.json"; fi
+          export PPA_OFFICIAL_DISCLOSURE_FILE="$PWD/data/ppa-reviewed-disclosures.json"
           export PPA_RECOVERY_REQUEST_FILE="$work/request.json"
           if env -u PPA_PUBLISH_TOKEN -u SCREENER_PLAYWRIGHT_STATE_B64 node scripts/run-ppa-private-validation.mjs "$work/input.json" "$work/report.json" >"$work/analysis.log" 2>&1; then
             echo "Private analysis completed."
