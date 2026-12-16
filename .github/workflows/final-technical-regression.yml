@@ -14,7 +14,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: IgnitedMinds-Team/stockanalysis
-          ref: '033cc9c2436cfbd8f578611166822f624c65147d'
+          ref: '75552cc2e260295b424023af3746c711ed1ff931'
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           persist-credentials: false
       - uses: actions/setup-node@v4
@@ -92,4 +92,44 @@ jobs:
           console.log(JSON.stringify({retrieved,expanded,complete,total:result.records.length,baselineFailures,coverageGaps,allFinancialCoverageVerified:complete===7}));
           if(coverageGaps.length)console.log('::warning::Key Points alone did not establish complete financial coverage for '+coverageGaps.join(', ')+'. Production financial evidence checks remain mandatory.');
           if(seen.size!==7||retrieved!==7||expanded!==7||baselineFailures.length)process.exitCode=1;
+          JS
+
+      - name: Live cyclical resilience audit
+        env:
+          SCREENER_PLAYWRIGHT_STATE_B64: ${{ secrets.SCREENER_PLAYWRIGHT_STATE_B64 }}
+          SCREENER_AUTOMATION_AUTHORIZED: ${{ vars.SCREENER_AUTOMATION_AUTHORIZED }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          work=$(mktemp -d)
+          trap 'rm -rf "$work"' EXIT
+          export REQUEST_ID=00000000-0000-4000-8000-000000000002
+          mkdir -p "$work/data/portfolio-requests"
+          python - "$work" <<'PY'
+          import json,sys,pathlib
+          symbols=['HINDCOPPER','HINDALCO','TATASTEEL','COALINDIA']
+          root=pathlib.Path(sys.argv[1])
+          (root/'data/portfolio-requests/00000000-0000-4000-8000-000000000002.json').write_text(json.dumps({'companies':[{'ticker':s,'url':'https://www.screener.in/company/'+s+'/'} for s in symbols]}))
+          PY
+          timeout 300s python live-scraper/scripts/refresh-portfolio-financials.py "$work" >"$work/scrape.log" 2>&1 || { echo "Authenticated retrieval failed; private logs withheld"; exit 1; }
+          node --input-type=module - "$work" <<'JS'
+          import fs from 'node:fs/promises';
+          import {sectorScore} from './lib/portfolio-sector-score.js';
+          import {assessDistress} from './lib/portfolio-distress.js';
+          import {selectPortfolioAction} from './lib/portfolio-decisions.js';
+          const result=JSON.parse(await fs.readFile(process.argv[2]+'/data/portfolio-results/00000000-0000-4000-8000-000000000002.json','utf8'));
+          const expected=new Set(['HINDCOPPER','HINDALCO','TATASTEEL','COALINDIA']);
+          let retrieved=0;
+          for(const row of result.records){
+           if(!expected.delete(row.ticker))throw Error('Unexpected or duplicate company');
+           const available=['Available','Partial'].includes(row.status)&&row.tables?.length>0;
+           if(available)retrieved++;
+           const assessment=sectorScore({assessment:{model:'cyclical'},tables:row.tables||[]});
+           const distress=assessDistress({tables:row.tables||[],sectorModel:'cyclical'});
+           // Synthetic investor loss and other assumptions exercise the decision rule only.
+           const decision=selectPortfolioAction({companyName:row.ticker,quality:.4,pnl:-100,verified:true,valuationVerified:true,valuation:'Fair Valued',trend:'Mixed trend',sectorScore:assessment,distress,financialCoverageLimited:!available,referenceRemarks:['Declining Profit','Low Profitability'],flags:[]});
+           console.log(JSON.stringify({ticker:row.ticker,retrieved:available,cycleHealth:assessment.cycleHealth||'unverified',missing:assessment.missing,scenarioAction:decision.action,scenario:'synthetic loss and valuation; not actual portfolio recommendation'}));
+          }
+          if(expected.size||retrieved!==4)process.exitCode=1;
           JS
