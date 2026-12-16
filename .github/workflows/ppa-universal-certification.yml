@@ -1,0 +1,35 @@
+name: PPA Universal Portfolio Certification (Manual)
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  certification-foundation:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: IgnitedMinds-Team/stockanalysis
+          ref: '76ee99c1605f1cd9fdcc40ed30c38c1c196e8d0f'
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Run foundation certification gates
+        shell: bash
+        run: |
+          mkdir -p ppa-certification-results
+          printf '%s\n' '{"scope":"synthetic foundation tests only","universalCertification":false,"maxSupportedHoldings":100,"targetHoldings":500,"remaining":["sector-specific decisions","live data","Excel read-back","portfolio arithmetic","historical validation","large portfolios"]}' > ppa-certification-results/scope.json
+          set -o pipefail
+          node --test scripts/test-ppa-certification.mjs | tee ppa-certification-results/foundation.tap
+      - name: Upload synthetic validation results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ppa-certification-${{ github.run_id }}
+          path: ppa-certification-results/
+          if-no-files-found: warn
+          retention-days: 30
