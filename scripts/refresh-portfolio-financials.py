@@ -89,7 +89,7 @@ async def main():
                         if actual not in (expected,c["ticker"].upper()) and page.url.split("/")[4]!=c["url"].split("/")[4]:continue
                         await page.locator("#top-ratios li").first.wait_for(timeout=10000)
                         ratios=await page.locator("#top-ratios li").evaluate_all("""items=>items.map(li=>[li.querySelector('.name')?.textContent?.trim()||'',li.querySelector('.number')?.textContent?.trim()||'']).filter(x=>x[0]&&x[1])""")
-                        tables=await page.evaluate("""()=>['quarters','profit-loss','balance-sheet','cash-flow','ratios','shareholding','peers'].flatMap(id=>{const t=document.querySelector('#'+id+' table');if(!t)return [];const rows=Array.from(t.rows,r=>Array.from(r.cells,c=>c.innerText.trim()));return rows.length>1?[{id,headers:rows[0],rows:rows.slice(1)}]:[]})""")
+                        tables=await page.evaluate("""()=>['quarters','profit-loss','balance-sheet','cash-flow','ratios','shareholding','peers'].flatMap(id=>{const t=document.querySelector('#'+id+' table');if(!t)return [];const rows=Array.from(t.rows,r=>Array.from(r.cells,c=>c.innerText.trim()));const prefix=(document.querySelector('#'+id)?.innerText||'').split(rows[0]?.join('\\t')||'\\u0000')[0];const scope=prefix.match(/\\b(Consolidated|Standalone)\\s+Figures\\b/i);const basis=scope?scope[1].toLowerCase():'unspecified';return rows.length>1?[{id,basis,headers:rows[0],rows:rows.slice(1)}]:[]})""")
                         about=await page.locator(".company-profile .about p").all_text_contents()
                         # Keep preview and expanded wiki text separate until the expanded content is loaded.
                         async def read_key_points():
