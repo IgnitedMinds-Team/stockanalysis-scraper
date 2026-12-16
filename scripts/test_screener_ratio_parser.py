@@ -42,6 +42,40 @@ class ScreenerRatioParserTests(unittest.TestCase):
         values, _ = parse_ratio_rows([{"label": "PEG Ratio", "value": "-10.0"}])
         self.assertEqual(values["peg"]["value"], -10.0)
 
+    def test_optional_valuation_fields(self):
+        values, _ = parse_ratio_rows([
+            {"label": "Enterprise Value", "value": "₹ 1,23,456 Cr."},
+            {"label": "EV / EBITDA", "value": "12.5x"},
+            {"label": "Cash and Cash Equivalents", "value": "0 crore"},
+        ])
+        self.assertEqual(values["enterprise_value"]["value"], 123456)
+        self.assertEqual(values["ev_ebitda"]["value"], 12.5)
+        self.assertEqual(values["cash_equivalents"]["value"], 0)
+
+    def test_optional_missing_does_not_invalidate_core(self):
+        values, failures = parse_ratio_rows([
+            {"label": "PEG Ratio", "value": "1.0"},
+            {"label": "Industry PE", "value": "20"},
+            {"label": "Debt to equity", "value": "0.5"},
+        ])
+        self.assertEqual(len(values), 3)
+        self.assertEqual(failures, [])
+
+    def test_amount_requires_explicit_crore_unit(self):
+        values, _ = parse_ratio_rows([
+            {"label": "Enterprise Value", "value": "1000"},
+            {"label": "Cash and Cash Equivalents", "value": "₹ 10 lakh"},
+        ])
+        self.assertNotIn("enterprise_value", values)
+        self.assertNotIn("cash_equivalents", values)
+
+    def test_duplicate_ev_ebitda_is_rejected(self):
+        values, _ = parse_ratio_rows([
+            {"label": "EV/EBITDA", "value": "10"},
+            {"label": "Enterprise Value / EBITDA", "value": "20"},
+        ])
+        self.assertNotIn("ev_ebitda", values)
+
 
 if __name__ == "__main__":
     unittest.main()
