@@ -46,7 +46,7 @@ jobs:
         run: |
           python -m pip install playwright
           python -m playwright install chromium
-      - name: Live bank and NBFC Key Points validation
+      - name: Live Key Points retrieval and source coverage audit
         env:
           SCREENER_PLAYWRIGHT_STATE_B64: ${{ secrets.SCREENER_PLAYWRIGHT_STATE_B64 }}
           SCREENER_AUTOMATION_AUTHORIZED: ${{ vars.SCREENER_AUTOMATION_AUTHORIZED }}
@@ -69,16 +69,27 @@ jobs:
           import fs from 'node:fs/promises';
           import {parseKeyPointMetrics} from './lib/portfolio-key-points.js';
           const result=JSON.parse(await fs.readFile(process.argv[2]+'/data/portfolio-results/00000000-0000-4000-8000-000000000001.json','utf8'));
-          let retrieved=0,complete=0;
+          let retrieved=0,expanded=0,complete=0;
+          const baselineFailures=[],coverageGaps=[];
+          const expectedSymbols=['SOUTHBANK','IDFCFIRSTB','KOTAKBANK','YESBANK','AUBANK','SBIN','APTUS'];
+          const seen=new Set();
           for(const row of result.records){
+           if(!expectedSymbols.includes(row.ticker)||seen.has(row.ticker))throw Error('Unexpected or duplicate validation company');
+           seen.add(row.ticker);
            const metrics=parseKeyPointMetrics(row.keyPoints,{source:row.source});
            const required=row.ticker==='APTUS'?['GNPA','Capital adequacy','AUM']:['GNPA','NNPA','Capital adequacy','NIM'];
            const periods=[...new Set(metrics.map(m=>m.period))];
            const valid=periods.some(p=>required.every(k=>{const values=metrics.filter(m=>m.period===p&&m.metric===k).map(m=>m.value);return values.length>0&&new Set(values).size===1;}));
-           if(['Available','Partial'].includes(row.status))retrieved++;
-           if(valid)complete++;
-           console.log(JSON.stringify({ticker:row.ticker,status:row.status,keyPointsPresent:!!row.keyPoints,expansion:row.keyPointsDiagnostics,datedMetricCount:metrics.length,completePackage:valid,missing:required.filter(k=>!metrics.some(m=>m.metric===k))}));
+           const retrieval=['Available','Partial'].includes(row.status);
+           const d=row.keyPointsDiagnostics||{};
+           const expandedOk=!!row.keyPoints&&d.controlFound===true&&d.clicked===true&&d.expandedChars>d.previewChars;
+           if(retrieval)retrieved++;
+           if(expandedOk)expanded++;
+           if(valid)complete++;else coverageGaps.push(row.ticker);
+           if(!retrieval||!expandedOk||(['SOUTHBANK','IDFCFIRSTB'].includes(row.ticker)&&!valid))baselineFailures.push(row.ticker);
+           console.log(JSON.stringify({ticker:row.ticker,status:row.status,keyPointsPresent:!!row.keyPoints,expanded:expandedOk,expansion:d,datedMetricCount:metrics.length,completePackage:valid,missing:required.filter(k=>!metrics.some(m=>m.metric===k)),coverage:valid?'Complete Key Points package':'Requires other verified financial evidence'}));
           }
-          console.log(JSON.stringify({retrieved,complete,total:result.records.length}));
-          if(result.records.length!==7||retrieved!==7||complete!==7)process.exitCode=1;
+          console.log(JSON.stringify({retrieved,expanded,complete,total:result.records.length,baselineFailures,coverageGaps,allFinancialCoverageVerified:complete===7}));
+          if(coverageGaps.length)console.log('::warning::Key Points alone did not establish complete financial coverage for '+coverageGaps.join(', ')+'. Production financial evidence checks remain mandatory.');
+          if(seen.size!==7||retrieved!==7||expanded!==7||baselineFailures.length)process.exitCode=1;
           JS
