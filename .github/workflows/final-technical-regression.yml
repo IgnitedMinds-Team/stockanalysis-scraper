@@ -9,7 +9,7 @@ permissions:
 jobs:
   regression:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
@@ -32,3 +32,53 @@ jobs:
         run: node scripts/test-final-site-navigation.mjs
       - name: Live multi-sector valuation validation
         run: node scripts/run-stock-valuation-live.mjs
+      - name: Checkout approved public scraper for live banking validation
+        uses: actions/checkout@v4
+        with:
+          repository: IgnitedMinds-Team/stockanalysis-scraper
+          ref: '64026e29dfc7a585a6378ff3832103c3d9fc03ab'
+          path: live-scraper
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install authenticated scraper browser
+        run: |
+          python -m pip install playwright
+          python -m playwright install chromium
+      - name: Live bank and NBFC Key Points validation
+        env:
+          SCREENER_PLAYWRIGHT_STATE_B64: ${{ secrets.SCREENER_PLAYWRIGHT_STATE_B64 }}
+          SCREENER_AUTOMATION_AUTHORIZED: ${{ vars.SCREENER_AUTOMATION_AUTHORIZED }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          work=$(mktemp -d)
+          trap 'rm -rf "$work"' EXIT
+          export REQUEST_ID=00000000-0000-4000-8000-000000000001
+          mkdir -p "$work/data/portfolio-requests"
+          python - "$work" <<'PY'
+          import json,sys,pathlib
+          symbols=['SOUTHBANK','IDFCFIRSTB','KOTAKBANK','YESBANK','AUBANK','SBIN','APTUS']
+          root=pathlib.Path(sys.argv[1])
+          (root/'data/portfolio-requests/00000000-0000-4000-8000-000000000001.json').write_text(json.dumps({'companies':[{'ticker':s,'url':'https://www.screener.in/company/'+s+'/'} for s in symbols]}))
+          PY
+          timeout 300s python live-scraper/scripts/refresh-portfolio-financials.py "$work" >"$work/scrape.log" 2>&1 || { echo "Authenticated retrieval failed or timed out; private logs withheld"; exit 1; }
+          node --input-type=module - "$work" <<'JS'
+          import fs from 'node:fs/promises';
+          import {parseKeyPointMetrics} from './lib/portfolio-key-points.js';
+          const result=JSON.parse(await fs.readFile(process.argv[2]+'/data/portfolio-results/00000000-0000-4000-8000-000000000001.json','utf8'));
+          let retrieved=0,complete=0;
+          for(const row of result.records){
+           const metrics=parseKeyPointMetrics(row.keyPoints,{source:row.source});
+           const required=row.ticker==='APTUS'?['GNPA','Capital adequacy','AUM']:['GNPA','NNPA','Capital adequacy','NIM'];
+           const periods=[...new Set(metrics.map(m=>m.period))];
+           const valid=periods.some(p=>required.every(k=>{const values=metrics.filter(m=>m.period===p&&m.metric===k).map(m=>m.value);return values.length>0&&new Set(values).size===1;}));
+           if(['Available','Partial'].includes(row.status))retrieved++;
+           if(valid)complete++;
+           console.log(JSON.stringify({ticker:row.ticker,status:row.status,keyPointsPresent:!!row.keyPoints,datedMetricCount:metrics.length,completePackage:valid,missing:required.filter(k=>!metrics.some(m=>m.metric===k))}));
+          }
+          console.log(JSON.stringify({retrieved,complete,total:result.records.length}));
+          if(result.records.length!==7||retrieved!==7||complete!==7)process.exitCode=1;
+          JS
