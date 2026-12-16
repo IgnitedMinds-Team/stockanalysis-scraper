@@ -91,7 +91,8 @@ async def main():
                         ratios=await page.locator("#top-ratios li").evaluate_all("""items=>items.map(li=>[li.querySelector('.name')?.textContent?.trim()||'',li.querySelector('.number')?.textContent?.trim()||'']).filter(x=>x[0]&&x[1])""")
                         tables=await page.evaluate("""()=>['quarters','profit-loss','balance-sheet','cash-flow','ratios','shareholding','peers'].flatMap(id=>{const t=document.querySelector('#'+id+' table');if(!t)return [];const rows=Array.from(t.rows,r=>Array.from(r.cells,c=>c.innerText.trim()));return rows.length>1?[{id,headers:rows[0],rows:rows.slice(1)}]:[]})""")
                         about=await page.locator(".company-profile .about p").all_text_contents()
-                        candidate={"ratios":ratios,"tables":tables,"source":page.url}
+                        key_points=await page.locator(".company-profile .key-points").all_inner_texts()
+                        candidate={"ratios":ratios,"tables":tables,"source":page.url,"keyPoints":"\n".join(key_points)[:50000]}
                         if about:candidate["company_about"]=re.sub(r"https?://[^\s]+","", " ".join(" ".join(about).split())).strip()
                         has_annual=any(t["id"]=="profit-loss" and any(re.match(r"^Net Profit",r[0],re.I) for r in t["rows"] if r) for t in tables)
                         score=(100 if has_annual else 0)+len(ratios)+len(tables)
