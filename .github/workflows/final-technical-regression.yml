@@ -1,0 +1,28 @@
+name: Final Technical Integration Regression (Manual)
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/final-technical-regression.yml']
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: IgnitedMinds-Team/stockanalysis
+          ref: 'e01d584f2ebb91d15f39d1fc3f421f50073cc073'
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-save --package-lock=false playwright@1.58.2
+      - run: npx playwright install --with-deps chromium
+      - name: Node regression
+        run: node --test scripts/test-community-technical.mjs scripts/test-final-technical-integration.mjs
+      - name: Chromium chart regression
+        run: node scripts/test-final-technical-browser.mjs
