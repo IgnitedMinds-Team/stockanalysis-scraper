@@ -1,0 +1,37 @@
+name: PPA Sector Scoring V2 (Manual)
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  scoring:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: IgnitedMinds-Team/stockanalysis
+          ref: 'd9fc9fab02e719504098bc613bf9b76bc99a9d0d'
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Syntax and synthetic regression tests
+        shell: bash
+        run: |
+          mkdir -p ppa-sector-v2-results
+          printf '%s\n' '{"scope":"synthetic unit regression","liveFinancialValidation":false,"historicalCalibration":false,"productionCertification":false}' > ppa-sector-v2-results/scope.json
+          set -o pipefail
+          node --check lib/paid-portfolio.js
+          node --check lib/portfolio-sector-score.js
+          node --test scripts/test-ppa-certification.mjs scripts/test-ppa-sector-evidence.mjs scripts/test-ppa-sector-score.mjs | tee ppa-sector-v2-results/tests.tap
+      - name: Upload synthetic validation results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ppa-sector-v2-${{ github.run_id }}
+          path: ppa-sector-v2-results/
+          if-no-files-found: warn
+          retention-days: 30
