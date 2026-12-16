@@ -91,18 +91,34 @@ async def main():
                         ratios=await page.locator("#top-ratios li").evaluate_all("""items=>items.map(li=>[li.querySelector('.name')?.textContent?.trim()||'',li.querySelector('.number')?.textContent?.trim()||'']).filter(x=>x[0]&&x[1])""")
                         tables=await page.evaluate("""()=>['quarters','profit-loss','balance-sheet','cash-flow','ratios','shareholding','peers'].flatMap(id=>{const t=document.querySelector('#'+id+' table');if(!t)return [];const rows=Array.from(t.rows,r=>Array.from(r.cells,c=>c.innerText.trim()));return rows.length>1?[{id,headers:rows[0],rows:rows.slice(1)}]:[]})""")
                         about=await page.locator(".company-profile .about p").all_text_contents()
-                        # Expand the company profile only; never click unrelated page controls.
-                        key_points=await page.locator(".company-profile .key-points").all_inner_texts()
+                        # Locate the visible Key Points heading, independent of CSS class names.
+                        async def read_key_points():
+                            return await page.evaluate("""()=>{
+                              const clean=s=>s.replace(/\\[[0-9]+\\]/g,'').trim();
+                              const heads=Array.from(document.querySelectorAll('h1,h2,h3,h4,h5,h6,strong,b,p,div,span')).filter(e=>e.children.length===0&&/^key points$/i.test(e.textContent.trim()));
+                              const result=[];
+                              for(const h of heads){
+                                let node=h;
+                                for(let depth=0;node&&depth<5;depth++,node=node.parentElement){
+                                  const raw=node.innerText||node.textContent||'';
+                                  const match=raw.match(/(?:^|\\n)\\s*Key Points\\s*\\n([\\s\\S]+)/i);
+                                  if(!match)continue;
+                                  const value=clean(match[1].split(/\\n\\s*(?:Read More|Read Less|Market Cap|Current Price|Peer comparison|Website|About)\\s*(?:\\n|$)/i)[0]);
+                                  if(value&&value.length<50000){result.push(value);break;}
+                                }
+                              }
+                              return [...new Set(result)];
+                            }""")
+                        key_points=await read_key_points()
                         try:
-                            more=page.locator(".company-profile").get_by_text(re.compile(r"^\\s*read more\\s*$",re.I)).first
+                            more=page.get_by_text(re.compile(r"^\\s*read more\\s*$",re.I)).first
                             if await more.count() and await more.is_visible():
                                 await more.click(timeout=3000)
-                                expanded=page.locator(".modal.show .key-points, [role='dialog'] .key-points, #company-info .key-points, .company-profile .key-points")
                                 try:
-                                    await expanded.first.wait_for(state="visible",timeout=5000)
+                                    await page.wait_for_function("""()=>Array.from(document.querySelectorAll('dialog,[role=dialog],.modal')).some(e=>e.getBoundingClientRect().width>0&&e.innerText.includes('Key Points'))""",timeout=3000)
                                 except Exception:
                                     pass
-                                extra=await expanded.all_inner_texts()
+                                extra=await read_key_points()
                                 key_points=list(dict.fromkeys([*key_points,*extra]))
                         except Exception:
                             pass
