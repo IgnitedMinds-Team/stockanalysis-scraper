@@ -14,7 +14,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: IgnitedMinds-Team/stockanalysis
-          ref: '53e24ea68e03e8b0ad3446bd95dada37828cda5e'
+          ref: '2edd5be8070f62d0c9c4883d028eb49e3346e164'
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           persist-credentials: false
       - uses: actions/setup-node@v4
@@ -28,3 +28,5 @@ jobs:
         run: node scripts/test-final-technical-browser.mjs
       - name: Full website navigation regression
         run: node scripts/test-final-site-navigation.mjs
+      - name: Live multi-sector valuation validation
+        run: node scripts/run-stock-valuation-live.mjs
