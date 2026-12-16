@@ -14,14 +14,36 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: IgnitedMinds-Team/stockanalysis
-          ref: 5d26a2aefcfd5a6e3065a365a1145d61dc8626c6
+          ref: 3e85fd99aaacf7565d709538daedff8370709b0a
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '22'
       - name: Install test dependencies
-        run: npm install --no-save --package-lock=false exceljs@4.4.0
+        run: npm install --no-save --package-lock=false exceljs@4.4.0 playwright@1.58.2
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: IgnitedMinds-Team/stockanalysis
+          ref: abd95000e109baf7cabc01b109ae331a7adeae2f
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          persist-credentials: false
+          path: baseline-checkout
+      - name: Compare baseline failures
+        shell: bash
+        run: |
+          ln -s "$PWD/node_modules" baseline-checkout/node_modules
+          cd baseline-checkout
+          for name in test-portfolio-browser.mjs test-portfolio-decisions.mjs test-portfolio-post-listing.mjs test-ppa-release.mjs; do
+            if node "scripts/$name" > /tmp/ppa-baseline.log 2>&1; then
+              echo "BASELINE PASS $name"
+            else
+              echo "BASELINE FAIL $name"
+            fi
+            rm -f /tmp/ppa-baseline.log
+          done
       - name: Run private regression suite
         shell: bash
         run: |
