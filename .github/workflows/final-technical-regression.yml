@@ -36,7 +36,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: IgnitedMinds-Team/stockanalysis-scraper
-          ref: '64026e29dfc7a585a6378ff3832103c3d9fc03ab'
+          ref: 'd8814cef974aeb791317606bb64c339dbee470aa'
           path: live-scraper
           persist-credentials: false
       - uses: actions/setup-python@v5
