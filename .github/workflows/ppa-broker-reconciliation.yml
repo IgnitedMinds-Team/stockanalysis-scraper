@@ -12,7 +12,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: IgnitedMinds-Team/stockanalysis
-          ref: c189146ad2a15370177bd3e5e221baa78b6344b1
+          ref: cca679863bb409c499b2c575de9d596c0154ed9b
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           persist-credentials: false
       - uses: actions/setup-node@v4
@@ -28,7 +28,7 @@ jobs:
           set -o pipefail
           node --check lib/paid-portfolio.js
           node --check lib/portfolio-decisions.js
-          node --test scripts/test-ppa-certification.mjs scripts/test-ppa-sector-evidence.mjs scripts/test-ppa-sector-score.mjs scripts/test-ppa-distress.mjs scripts/test-ppa-corporate-actions.mjs scripts/test-ppa-calculations.mjs scripts/test-ppa-backtest.mjs scripts/test-ppa-outcome-model.mjs scripts/test-ppa-scalability.mjs scripts/test-ppa-release.mjs scripts/test-ppa-broker-reconciliation.mjs scripts/test-ppa-decisions.mjs scripts/test-ppa-recovery.mjs scripts/test-ppa-official-disclosures.mjs | tee ppa-broker-results/tests.tap
+          node --test scripts/test-ppa-certification.mjs scripts/test-ppa-sector-evidence.mjs scripts/test-ppa-sector-score.mjs scripts/test-ppa-distress.mjs scripts/test-ppa-corporate-actions.mjs scripts/test-ppa-calculations.mjs scripts/test-ppa-backtest.mjs scripts/test-ppa-outcome-model.mjs scripts/test-ppa-scalability.mjs scripts/test-ppa-release.mjs scripts/test-ppa-broker-reconciliation.mjs scripts/test-ppa-decisions.mjs scripts/test-ppa-recovery.mjs scripts/test-ppa-official-disclosures.mjs scripts/test-ppa-evidence-selection.mjs | tee ppa-broker-results/tests.tap
       - name: Upload anonymized test results
         if: always()
         uses: actions/upload-artifact@v4
