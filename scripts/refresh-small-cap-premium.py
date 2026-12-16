@@ -73,7 +73,7 @@ async def main():
                           return {label: (li.querySelector(':scope > .name') || spans[0])?.textContent?.trim() || '', value: (li.querySelector(':scope > .number') || spans[1])?.textContent?.trim() || ''};
                         })""")
                         extracted, errors = parse_ratio_rows(pairs)
-                        reason = "" if len(extracted)==3 else "missing_or_ambiguous_ratios"
+                        reason = "" if all(k in extracted for k in ('peg','industry_pe','debt_equity')) else "missing_or_ambiguous_ratios"
                         record["premium_ratios"] = {"source":page.url,"checked":datetime.datetime.now(datetime.timezone.utc).isoformat(),"fields":extracted,"status":reason or "verified"}
                         tmp = path.with_suffix(".tmp")
                         tmp.write_text(json.dumps(files[path],ensure_ascii=False,separators=(",",":")))
@@ -82,7 +82,7 @@ async def main():
                     reason = "navigation_or_parse_failure"
                 finally:
                     await page.close()
-            n = len(extracted)
+            n = sum(k in extracted for k in ('peg','industry_pe','debt_equity'))
             count += n
             status = "success" if n==3 else "partial" if n else "failed"
             ok += n==3
