@@ -91,7 +91,21 @@ async def main():
                         ratios=await page.locator("#top-ratios li").evaluate_all("""items=>items.map(li=>[li.querySelector('.name')?.textContent?.trim()||'',li.querySelector('.number')?.textContent?.trim()||'']).filter(x=>x[0]&&x[1])""")
                         tables=await page.evaluate("""()=>['quarters','profit-loss','balance-sheet','cash-flow','ratios','shareholding','peers'].flatMap(id=>{const t=document.querySelector('#'+id+' table');if(!t)return [];const rows=Array.from(t.rows,r=>Array.from(r.cells,c=>c.innerText.trim()));return rows.length>1?[{id,headers:rows[0],rows:rows.slice(1)}]:[]})""")
                         about=await page.locator(".company-profile .about p").all_text_contents()
+                        # Expand the company profile only; never click unrelated page controls.
                         key_points=await page.locator(".company-profile .key-points").all_inner_texts()
+                        try:
+                            more=page.locator(".company-profile").get_by_text(re.compile(r"^\\s*read more\\s*$",re.I)).first
+                            if await more.count() and await more.is_visible():
+                                await more.click(timeout=3000)
+                                expanded=page.locator(".modal.show .key-points, [role='dialog'] .key-points, #company-info .key-points, .company-profile .key-points")
+                                try:
+                                    await expanded.first.wait_for(state="visible",timeout=5000)
+                                except Exception:
+                                    pass
+                                extra=await expanded.all_inner_texts()
+                                key_points=list(dict.fromkeys([*key_points,*extra]))
+                        except Exception:
+                            pass
                         candidate={"ratios":ratios,"tables":tables,"source":page.url,"keyPoints":"\n".join(key_points)[:50000]}
                         if about:candidate["company_about"]=re.sub(r"https?://[^\s]+","", " ".join(" ".join(about).split())).strip()
                         has_annual=any(t["id"]=="profit-loss" and any(re.match(r"^Net Profit",r[0],re.I) for r in t["rows"] if r) for t in tables)
