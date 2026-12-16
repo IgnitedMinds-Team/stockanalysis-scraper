@@ -1,0 +1,38 @@
+name: PPA Excel and Release Certification (Manual)
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  release-check:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: IgnitedMinds-Team/stockanalysis
+          ref: 93098a575ea94135e132abf79e49a7ad3946be85
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install workbook test dependency
+        run: npm install --no-save --package-lock=false --ignore-scripts exceljs@4.4.0
+      - name: Consolidated regression and workbook read-back
+        shell: bash
+        run: |
+          mkdir -p ppa-release-results
+          printf '%s\n' '{"scope":"synthetic regression, actual workbook serialization and handler authentication fixtures","liveBrokerValidation":false,"liveProviderValidation":false,"historicalCertification":false,"productionDeployment":false}' > ppa-release-results/scope.json
+          set -o pipefail
+          node --check lib/paid-portfolio.js
+          node --test scripts/test-ppa-certification.mjs scripts/test-ppa-sector-evidence.mjs scripts/test-ppa-sector-score.mjs scripts/test-ppa-distress.mjs scripts/test-ppa-corporate-actions.mjs scripts/test-ppa-calculations.mjs scripts/test-ppa-backtest.mjs scripts/test-ppa-outcome-model.mjs scripts/test-ppa-scalability.mjs scripts/test-ppa-release.mjs | tee ppa-release-results/tests.tap
+      - name: Upload synthetic release results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ppa-release-tests-${{ github.run_id }}
+          path: ppa-release-results/
+          if-no-files-found: warn
+          retention-days: 30
