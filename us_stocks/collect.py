@@ -129,6 +129,24 @@ def save_checkpoint(path,fingerprint,completed,failed):
     temp.write_text(json.dumps({"fingerprint":fingerprint,"completed":sorted(completed),"failed":sorted(failed)}))
     os.replace(temp,path)
 
+def remote_checkpoint(session,url,collection_id,fingerprint,completed=None,failed=None):
+    body={"action":"checkpoint_read" if completed is None else "checkpoint_write","collection_id":collection_id,"fingerprint":fingerprint}
+    if completed is not None: body.update(completed=sorted(completed),failed=sorted(failed))
+    for attempt in range(4):
+        try:
+            response=session.post(url,json=body,timeout=60,allow_redirects=False)
+            if response.status_code in (408,429,500,502,503,504):
+                if attempt==3: raise RuntimeError("Checkpoint retries exhausted")
+            else:
+                response.raise_for_status()
+                if response.status_code!=200: raise RuntimeError("Unexpected checkpoint response")
+                data=response.json()["checkpoint"]
+                if data["fingerprint"]!=fingerprint: raise ValueError("Checkpoint fingerprint mismatch")
+                return set(data["completed"]),set(data["failed"])
+        except (requests.Timeout,requests.ConnectionError):
+            if attempt==3: raise
+        time.sleep(5*2**attempt)
+
 def main():
     if os.getenv("US_YAHOO_AUTHORIZED") != "true":
         raise RuntimeError("Enable authorized Yahoo data use before collection")
@@ -144,7 +162,11 @@ def main():
     mode=os.getenv("MODE","validate")
     fingerprint=batch_fingerprint(batch,mode)
     checkpoint=Path(os.getenv("US_CHECKPOINT_PATH",".us-checkpoint.json"))
-    completed,failed=load_checkpoint(checkpoint,fingerprint)
+    collection_id=os.environ.get('COLLECTION_ID')
+    if collection_id:
+        completed,failed=remote_checkpoint(session,endpoint('US_OUTPUT_URL'),collection_id,fingerprint)
+    else:
+        completed,failed=load_checkpoint(checkpoint,fingerprint)
     allowed={r["exchange"]+"|"+r["ticker"] for r in batch}
     if not completed<=allowed or not failed<=allowed or completed&failed: raise ValueError("Invalid checkpoint")
     pending=[]
@@ -158,6 +180,8 @@ def main():
             if item["result"]["status"]=="ok":
                 completed.add(k); failed.discard(k)
             else: failed.add(k)
+        if collection_id:
+            remote_checkpoint(session,endpoint('US_OUTPUT_URL'),collection_id,fingerprint,completed,failed)
         save_checkpoint(checkpoint,fingerprint,completed,failed)
         pending.clear()
         print(f"Published {len(completed)}/{len(batch)} successful; {len(failed)} non-success",flush=True)
