@@ -13,6 +13,10 @@ on:
       batch_size:
         type: number
         default: 25
+      batch_count:
+        description: 'Sequential batches per run (1–5)'
+        type: number
+        default: 1
       offset:
         type: number
         default: 0
@@ -29,7 +33,7 @@ jobs:
   collect:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 300
     environment: us-private-collection
     env:
       US_COLLECTOR_BRIDGE: ${{ github.workspace }}/private-app/us-stocks/collector-bridge.js
@@ -39,6 +43,7 @@ jobs:
       EXCHANGE: ${{ inputs.exchange }}
       MODE: ${{ inputs.mode }}
       BATCH_SIZE: ${{ inputs.batch_size }}
+      BATCH_COUNT: ${{ inputs.batch_count || 1 }}
       OFFSET: ${{ inputs.offset }}
       COLLECTION_ID: ${{ inputs.collection_id }}
     steps:
@@ -80,12 +85,12 @@ jobs:
           test -n "$US_GITHUB_DATA_TOKEN" || { echo "::error::Missing collection write credential"; exit 1; }
           test -n "$SEC_USER_AGENT" || { echo "::error::Missing SEC contact identification"; exit 1; }
           test -f "$US_UNIVERSE_PATH" || { echo "::error::Private universe workbook missing"; exit 1; }
-          if ! python us_stocks/collect.py > "$RUNNER_TEMP/us-collection.log" 2>&1; then
-            grep -E '^US_STAGE=(universe-parse|checkpoint-read|sec-contact-validation|collection|publication|checkpoint-write)$|^US_ERROR=(ValueError|RuntimeError|KeyError|FileNotFoundError|PermissionError|HTTPError|JSONDecodeError|TimeoutError|TypeError|OSError|OtherError)$|^US_RESULT completed=[0-9]+ failed=[0-9]+ total=[0-9]+$|^US_OUTCOMES identity_review=[0-9]+ incomplete=[0-9]+ errors=[0-9]+$' "$RUNNER_TEMP/us-collection.log" || true
+          if ! python us_stocks/collect_sequence.py > "$RUNNER_TEMP/us-collection.log" 2>&1; then
+            grep -E '^US_STAGE=(universe-parse|checkpoint-read|sec-contact-validation|collection|publication|checkpoint-write)$|^US_ERROR=(ValueError|RuntimeError|KeyError|FileNotFoundError|PermissionError|HTTPError|JSONDecodeError|TimeoutError|TypeError|OSError|OtherError)$|^US_SEQUENCE total=[0-9]+ batches=[0-9]+$|^US_BATCH offset=[0-9]+ size=[0-9]+$|^US_SEQUENCE_DONE batches=[0-9]+ next_offset=[0-9]+$|^US_RESULT completed=[0-9]+ failed=[0-9]+ total=[0-9]+$|^US_OUTCOMES identity_review=[0-9]+ incomplete=[0-9]+ errors=[0-9]+$' "$RUNNER_TEMP/us-collection.log" || true
             echo "::error::Private collection failed; see sanitized stages above."
             exit 1
           fi
-          grep -E '^US_RESULT completed=[0-9]+ failed=[0-9]+ total=[0-9]+$|^US_OUTCOMES identity_review=[0-9]+ incomplete=[0-9]+ errors=[0-9]+$' "$RUNNER_TEMP/us-collection.log" || true
+          grep -E '^US_SEQUENCE total=[0-9]+ batches=[0-9]+$|^US_BATCH offset=[0-9]+ size=[0-9]+$|^US_SEQUENCE_DONE batches=[0-9]+ next_offset=[0-9]+$|^US_RESULT completed=[0-9]+ failed=[0-9]+ total=[0-9]+$|^US_OUTCOMES identity_review=[0-9]+ incomplete=[0-9]+ errors=[0-9]+$' "$RUNNER_TEMP/us-collection.log" || true
           echo "Private collection completed."
       - name: Remove private files
         if: always()
