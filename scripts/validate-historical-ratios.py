@@ -51,6 +51,18 @@ async def main():
                     fields, _ = parse_ratio_rows(rows)
                     chart_fields=await collect_historical_pe(page)
                     print(symbol,"calculated historical periods",json.dumps({k:{"observations":v["observations"],"first_date":v["first_date"],"last_date":v["last_date"]} for k,v in chart_fields.items()}),flush=True)
+                    # Inspect the actual alternative chart menu without logging financial values.
+                    more=page.get_by_role("button",name="More",exact=True)
+                    if await more.count()==1 and await more.first.is_visible():
+                        await more.first.click(timeout=5000)
+                        await page.wait_for_timeout(500)
+                        choices=await page.evaluate(r"""()=>{
+                            const allowed=/^(?:price\s*(?:to|\/|-)\s*book(?:\s*(?:value|ratio))?|p\s*\/?\s*b(?:\s+ratio)?|book value|enterprise value|ev\s*\/\s*ebitda|market cap\s*(?:to|\/|-)\s*sales|price\s*(?:to|\/|-)\s*sales|p\s*\/\s*s|sales|ev\s*(?:to|\/|-)\s*ebitda|ev\s*\/\s*ebit(?:da)?|market cap|ebitda|price to book value|price to sales ratio|market cap to sales ratio|ev\/ebitda ratio|ev\/ebit ratio|ev\/sales|price to book ratio)$/i;
+                            return [...new Set(Array.from(document.querySelectorAll('button,a,label,li,option,[role=menuitem],[role=option]')).filter(e=>e.getClientRects().length).map(e=>(e.innerText||e.textContent||'').trim()).filter(t=>allowed.test(t)))].slice(0,30);
+                        }""")
+                        print(symbol,"alternative valuation chart controls",json.dumps(choices),flush=True)
+                    else:
+                        print(symbol,"alternative valuation menu unavailable",flush=True)
                     fields.update(chart_fields)
                     found = [k for k in FIELDS if k in fields]
                     covered += len(found)
