@@ -64,7 +64,7 @@ async def main():
                     retry.append(idx)
                     continue
                 c=companies[idx]
-                await asyncio.to_thread(publish_progress,sum(r is not None for r in results),sum(bool(r) and r['status'] in ('Available','Partial') for r in results),sum(bool(r) and r['status']=='Unavailable' for r in results))
+                await asyncio.to_thread(publish_progress,sum(r is not None for r in results),sum(bool(r) and r['status'] in ('Available','Partial') for r in results),sum(bool(r) and r['status']=='Unavailable' for r in results),results)
                 record={"ticker":c["ticker"],"isin":c.get("isin",""),"checked":stamp(),"status":"Unavailable"}
                 base=re.sub(r"consolidated/$","",c["url"])
                 best=None
@@ -210,4 +210,5 @@ async def main():
     out=root/"data/portfolio-results"/(request_id+".json")
     out.parent.mkdir(parents=True,exist_ok=True)
     out.write_text(json.dumps({"request_id":request_id,"completed_at":stamp(),"total":len(companies),"records":results},ensure_ascii=False))
-asyncio.run(main())
+if __name__ == '__main__':
+    asyncio.run(main())
