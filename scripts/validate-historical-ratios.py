@@ -52,9 +52,13 @@ async def main():
                     chart_fields=await collect_historical_pe(page)
                     print(symbol,"calculated historical periods",json.dumps({k:{"observations":v["observations"],"first_date":v["first_date"],"last_date":v["last_date"]} for k,v in chart_fields.items()}),flush=True)
                     # Inspect the actual alternative chart menu without logging financial values.
-                    more=page.get_by_role("button",name="More",exact=True)
-                    if await more.count()==1 and await more.first.is_visible():
-                        await more.first.click(timeout=5000)
+                    # Earlier live logs confirmed the More button alongside Price and PE Ratio.
+                    # Scope lookup to the chart controls and account for hidden duplicate buttons.
+                    more=page.locator("button").filter(has_text=re.compile(r"^\s*More\s*$",re.I))
+                    visible_more=[more.nth(i) for i in range(await more.count()) if await more.nth(i).is_visible()]
+                    print(symbol,"More chart button counts",await more.count(),len(visible_more),flush=True)
+                    if len(visible_more)==1:
+                        await visible_more[0].click(timeout=5000)
                         await page.wait_for_timeout(500)
                         choices=await page.evaluate(r"""()=>{
                             const allowed=/^(?:price\s*(?:to|\/|-)\s*book(?:\s*(?:value|ratio))?|p\s*\/?\s*b(?:\s+ratio)?|book value|enterprise value|ev\s*\/\s*ebitda|market cap\s*(?:to|\/|-)\s*sales|price\s*(?:to|\/|-)\s*sales|p\s*\/\s*s|sales|ev\s*(?:to|\/|-)\s*ebitda|ev\s*\/\s*ebit(?:da)?|market cap|ebitda|price to book value|price to sales ratio|market cap to sales ratio|ev\/ebitda ratio|ev\/ebit ratio|ev\/sales|price to book ratio)$/i;
@@ -62,7 +66,7 @@ async def main():
                         }""")
                         print(symbol,"alternative valuation chart controls",json.dumps(choices),flush=True)
                     else:
-                        print(symbol,"alternative valuation menu unavailable",flush=True)
+                        print(symbol,"alternative valuation menu unavailable or ambiguous",flush=True)
                     fields.update(chart_fields)
                     found = [k for k in FIELDS if k in fields]
                     covered += len(found)
