@@ -4,7 +4,7 @@ import asyncio, base64, datetime, json, os, re, sys, urllib.request, urllib.erro
 from pathlib import Path
 from playwright.async_api import async_playwright
 from screener_ratio_parser import parse_ratio_rows
-from historical_chart import collect_historical_pe, ChartAccessRestricted
+from historical_chart import collect_historical_pe, collect_alternative_medians, ChartAccessRestricted
 
 request_id=os.environ["REQUEST_ID"]
 if not re.fullmatch(r"[a-f0-9-]{36}",request_id): raise SystemExit("Invalid request ID")
@@ -97,6 +97,13 @@ async def main():
                         chart_fields={}
                         try:
                             chart_fields=await collect_historical_pe(page)
+                            for metric in ('pb','ev_ebitda','ps'):
+                                if loop.time()+60>=deadline:break
+                                try:
+                                    chart_fields.update(await collect_alternative_medians(context,page.url,metric))
+                                except ChartAccessRestricted:raise
+                                except Exception:pass
+                                await asyncio.sleep(2.5)
                         except ChartAccessRestricted:
                             stopped=True
                         except Exception:
