@@ -5,6 +5,7 @@ import requests
 import openpyxl
 import yfinance as yf
 from edgar import Edgar
+from research import collect_research
 
 def universe(raw, exchange):
     book = openpyxl.load_workbook(io.BytesIO(raw), read_only=True, data_only=True)
@@ -70,6 +71,8 @@ def collect(row, mode):
         result["ratios"] = {k:info.get(k) for k in ("trailingPE","forwardPE","priceToBook","enterpriseToEbitda","returnOnEquity","debtToEquity","operatingMargins","trailingPegRatio","heldPercentInsiders","heldPercentInstitutions","targetMeanPrice","numberOfAnalystOpinions")}
         if not result["income_stmt"] or not result["balance_sheet"]:
             result["status"]="incomplete"
+    if mode in ("full","research"):
+        result["research_evidence"]=collect_research(t,info,symbol)
     if mode in ("full","technicals"):
         h=t.history(period="10y",auto_adjust=False)
         if h.empty:
