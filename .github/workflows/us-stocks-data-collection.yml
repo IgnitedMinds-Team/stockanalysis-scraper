@@ -8,7 +8,7 @@ on:
         default: All
       mode:
         type: choice
-        options: [validate, full, fundamentals, technicals]
+        options: [validate, full, fundamentals, technicals, research]
         default: validate
       batch_size:
         type: number
@@ -30,6 +30,7 @@ jobs:
       US_OUTPUT_URL: ${{ secrets.US_OUTPUT_URL }}
       US_DATA_TOKEN: ${{ secrets.US_DATA_TOKEN }}
       US_YAHOO_AUTHORIZED: ${{ vars.US_YAHOO_AUTHORIZED }}
+      SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
       EXCHANGE: ${{ inputs.exchange }}
       MODE: ${{ inputs.mode }}
       BATCH_SIZE: ${{ inputs.batch_size }}
