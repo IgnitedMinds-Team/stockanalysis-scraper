@@ -4,7 +4,6 @@ from datetime import datetime, timezone
 from urllib.parse import urlparse
 import requests
 import openpyxl
-import yfinance as yf
 from edgar import Edgar
 from research import collect_research
 
@@ -58,6 +57,7 @@ def clean(v):
     return str(v)
 
 def collect(row, mode):
+    import yfinance as yf
     symbol = row["ticker"].replace(".","-")
     t = yf.Ticker(symbol)
     info = t.get_info()
@@ -176,8 +176,11 @@ def direct_checkpoint(collection_id,fingerprint,completed=None,failed=None):
     return set(data["completed"]),set(data["failed"])
 
 def main():
-    if os.getenv("US_YAHOO_AUTHORIZED") != "true":
+    provider=os.getenv("US_DATA_PROVIDER","sec")
+    if provider not in ("sec","yahoo"): raise ValueError("Unsupported data provider")
+    if provider=="yahoo" and os.getenv("US_YAHOO_AUTHORIZED") != "true":
         raise RuntimeError("Enable authorized Yahoo data use before collection")
+    if provider=="sec" and not os.getenv("SEC_USER_AGENT"): raise ValueError("SEC_USER_AGENT is required")
     direct=bool(os.getenv("US_COLLECTOR_BRIDGE"))
     session=requests.Session()
     if direct:
@@ -193,7 +196,8 @@ def main():
     batch=rows[offset:offset+size]
     if not batch: raise ValueError("No securities in requested batch")
     mode=os.getenv("MODE","validate")
-    fingerprint=batch_fingerprint(batch,mode)
+    if provider=="sec" and mode=="technicals": raise ValueError("SEC does not supply historical market prices")
+    fingerprint=batch_fingerprint(batch,provider+":"+mode)
     checkpoint=Path(os.getenv("US_CHECKPOINT_PATH",".us-checkpoint.json"))
     collection_id=os.environ.get('COLLECTION_ID')
     if collection_id:
@@ -225,13 +229,19 @@ def main():
         if k in completed: continue
         for attempt in range(3):
             try:
-                result=collect(row,mode)
+                if provider=="sec":
+                    evidence=edgar.collect(row)
+                    stamp=datetime.now(timezone.utc).isoformat()
+                    evidence["collected_at"]=stamp
+                    result={"status":"ok" if evidence.get("status")=="ok" else "identity_unverified","provider":"SEC EDGAR","collected_at":stamp,"sec_evidence":evidence}
+                else:
+                    result=collect(row,mode)
                 break
             except Exception as exc:
                 result={"status":"failed","error_type":type(exc).__name__}
                 if attempt<2: time.sleep(15*2**attempt)
         result.setdefault("collected_at",datetime.now(timezone.utc).isoformat())
-        if edgar and mode in ("full","fundamentals","research"):
+        if provider=="yahoo" and edgar and mode in ("full","fundamentals","research"):
             try:
                 result["sec_evidence"]=edgar.collect(row)
                 result["sec_evidence"]["collected_at"]=datetime.now(timezone.utc).isoformat()
