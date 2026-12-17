@@ -59,3 +59,17 @@ class TestPublication(unittest.TestCase):
             self.assertEqual(load_checkpoint(path,fingerprint),({"NASDAQ|TEST"},set()))
             with self.assertRaises(ValueError):
                 load_checkpoint(path,batch_fingerprint(rows,"validate"))
+
+    def test_remote_checkpoint_roundtrip(self):
+        from collect import remote_checkpoint
+        fingerprint="a"*64
+        session=Mock()
+        session.post.return_value.status_code=200
+        session.post.return_value.json.return_value={"checkpoint":{"fingerprint":fingerprint,"completed":["NASDAQ|TEST"],"failed":[]}}
+        self.assertEqual(remote_checkpoint(session,"https://example.invalid","resume-test",fingerprint),({"NASDAQ|TEST"},set()))
+        self.assertEqual(session.post.call_args.kwargs["json"]["action"],"checkpoint_read")
+        remote_checkpoint(session,"https://example.invalid","resume-test",fingerprint,{"NASDAQ|TEST"},set())
+        self.assertEqual(session.post.call_args.kwargs["json"]["action"],"checkpoint_write")
+        self.assertEqual(session.post.call_args.kwargs["json"]["completed"],["NASDAQ|TEST"])
+        with self.assertRaises(ValueError):
+            remote_checkpoint(session,"https://example.invalid","resume-test","b"*64)
