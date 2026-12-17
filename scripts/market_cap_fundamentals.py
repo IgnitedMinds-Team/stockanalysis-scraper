@@ -173,8 +173,10 @@ def collect(row):
     candidates = list(dict.fromkeys(v for v in (mapped.get("nse"), mapped.get("bse"), symbol) if v))
     if historical:
         candidates = [mapped["bse"]]
+    from financial_source_policy import financial_source_quality
     reason = "page_missing"
-    for identifier, suffix in ((identifier,suffix) for identifier in candidates for suffix in ("consolidated/", "")):
+    best = None
+    for identifier, suffix in ((identifier,suffix) for identifier in candidates for suffix in ("", "consolidated/")):
         route = quote(identifier, safe="")
         if historical and historical.get("screener_id"):
             sid = historical["screener_id"]
@@ -218,11 +220,10 @@ def collect(row):
                     grids.append(rows)
             if grids:
                 tables[section.get("id")] = grids
-        # A consolidated page may contain standalone history but blank quote ratios.
-        # Prefer a verified standalone page in that case, not a hollow snapshot.
         market_cap = re.sub(r"[^0-9]", "", ratios.get("Market Cap", ""))
-        if suffix and not market_cap:
-            continue
+        normalized = [{"id": name, "headers": grids[0][0], "rows": grids[0][1:]} for name, grids in tables.items() if grids and grids[0]]
+        quality = financial_source_quality(normalized)
+        standalone = "/consolidated/" not in urlsplit(source).path
         if tables or ratios:
             result = dict(status="Available", identity_proof=proof, source=source, basis="Consolidated" if "/consolidated/" in urlsplit(source).path else "Standalone", ratios=ratios, tables=tables)
             about = company_about(doc)
@@ -231,7 +232,14 @@ def collect(row):
             if historical and historical.get("screener_id"):
                 result["issuer_name"] = historical["issuer_name"]
                 result["historical_only"] = "(merged)" in historical["issuer_name"].lower()
-            return result
+            result["financial_source_current"] = bool(quality[1])
+            score = (*quality[:3], int(bool(market_cap)), int(standalone), quality[3], len(ratios)+len(tables))
+            if best is None or score > best[0]:
+                best = (score, result)
+            if standalone and quality[0] and market_cap:
+                return result
+    if best is not None:
+        return best[1]
     return {"status":"No verified Screener match", "reason":reason}
 
 def collect_with_backoff(row):

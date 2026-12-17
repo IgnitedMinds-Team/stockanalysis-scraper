@@ -83,7 +83,7 @@ def extract_screener_ratios(url):
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 def fetch_company(company):
-    if NIGHTLY and company.get('history_refreshed_at'):
+    if NIGHTLY and company.get('history_refreshed_at') and company.get('financial_source_current') is True and company.get('financial_basis')=='standalone':
         try:
             age=datetime.datetime.now(datetime.timezone.utc)-datetime.datetime.fromisoformat(company['history_refreshed_at'])
             if age.total_seconds()<HISTORY_TTL_HOURS*3600:return company,{},'cached'
@@ -115,6 +115,17 @@ def fetch_company(company):
         if not allowed:raise ValueError('No recognized nonempty metrics')
         if company.get('theme') in ('Electronics','Manufacturing PLI') and not all(isinstance(allowed.get(k),list) and len(allowed[k])>=1 for k in ('sales_history','profit_history','opm_history','eps_history')):
             raise ValueError('Financial source returned ratios but no usable annual history; not counted as a successful history refresh')
+        source_url=result.get('source_url')
+        basis=result.get('financial_basis')
+        if basis not in ('standalone','consolidated') or not isinstance(source_url,str) or not re.fullmatch(r'https://www\.screener\.in/company/(?:id/[0-9]+|[A-Za-z0-9&%-]+)/(?:consolidated/)?',source_url):
+            raise ValueError('Financial history response lacks verified reporting basis; deploy compatible history API first')
+        if result.get('financial_source_current') is not True:
+            raise ValueError('No current financial statement source')
+        if re.sub(r'consolidated/$','',source_url)!=re.sub(r'consolidated/$','',url):
+            raise ValueError('Financial history source identity changed')
+        if (basis=='consolidated') != source_url.endswith('/consolidated/'):
+            raise ValueError('Financial history source basis mismatch')
+        allowed.update(financial_basis=basis,financial_source_url=source_url,financial_source_current=True)
         return company,allowed,''
     except urllib.error.HTTPError as exc:
         try:
@@ -135,9 +146,15 @@ with ThreadPoolExecutor(max_workers=max(1,min(4,int(os.getenv('HISTORY_WORKERS',
         elif error:errors.append({'company':company['company'],'reason':error})
         else:
             allowed['history_refreshed_at']=datetime.datetime.now(datetime.timezone.utc).isoformat()
-            company.update(allowed)
             other=fallback_by_key.get((company['company'],company['theme']))
-            if other is not None:other.update(allowed)
+            for target in (company,other):
+                if target is None:continue
+                if target.get('financial_basis')!=allowed['financial_basis'] or target.get('financial_source_url')!=allowed['financial_source_url']:
+                    # Clear legacy financial fields on a basis change rather than mix old and new statements.
+                    for key in list(target):
+                        if key in {'sales','net_profit','eps','pe','roe','roce','opm','financing_margin','margin_basis','quarterly_sales','quarterly_net_profit','quarterly_opm','quarterly_financing_margin','sales_history','profit_history','eps_history','opm_history','financing_margin_history','roce_history','roe_history','roe_history_basis','quarterly_sales_history','quarterly_profit_history','industry_pe','debt_equity','peg','peg_reported_by_screener','premium_ratios_imported_at','premium_ratios_source','premium_financial_source_url'} or key.startswith('peg_') or key.endswith('_proof'):
+                            target.pop(key,None)
+                target.update(allowed)
             updated.append(company['company'])
         progress(index,company['company'],'failed' if error and error!='cached' else 'updated')
         reason=('rate_limited' if '429' in error else 'access_denied' if '403' in error else 'timeout' if 'timeout' in error.lower() else 'extraction_failed' if error and error!='cached' else '')

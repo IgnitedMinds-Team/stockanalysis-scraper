@@ -25,7 +25,18 @@ if retry_companies and not retry_companies.issubset({row['company'] for row in r
 nightly=os.getenv('INCREMENTAL_REFRESH')=='true'
 ttl_hours=float(os.getenv('PREMIUM_TTL_HOURS','24'))
 now=datetime.datetime.now(datetime.timezone.utc)
+URL=re.compile(r'https://www\.screener\.in/company/(?:id/[0-9]+|(?:[A-Za-z0-9-]|&|%26)+)/(?:consolidated/)?')
+def selected_source(row):
+    url=row.get('financial_source_url') or ''
+    original=row.get('screener_url') or ''
+    if row.get('financial_basis') not in ('standalone','consolidated') or row.get('financial_source_current') is not True:
+        return None
+    if not URL.fullmatch(url) or not URL.fullmatch(original):return None
+    if re.sub(r'consolidated/$','',url)!=re.sub(r'consolidated/$','',original):return None
+    if (row['financial_basis']=='consolidated') != url.endswith('/consolidated/'):return None
+    return url
 def fresh(row):
+    if not selected_source(row) or row.get('premium_financial_source_url')!=selected_source(row):return False
     if not nightly or not all(row.get(f) is not None for f in ('industry_pe','debt_equity','peg')) or row.get('peg_screener_label') not in ('PEG Ratio','PEG') or not row.get('peg_verified_url'):return False
     try:return (now-datetime.datetime.fromisoformat(row['premium_ratios_imported_at'])).total_seconds()<ttl_hours*3600
     except (KeyError,ValueError,TypeError):return False
@@ -80,15 +91,17 @@ async def main():
             async with sem:
                 fields={};error='';extracted={}
                 if rate_limited.is_set():error='Skipped after provider rate limit (HTTP 429)'
-                elif not URL.fullmatch(record.get('screener_url','')):error='Invalid company URL'
+                elif not selected_source(record):error='Refresh financial history before importing same-basis premium ratios'
                 else:
                     page=await context.new_page()
                     try:
-                        response=await page.goto(record['screener_url'],wait_until='domcontentloaded',timeout=30000)
+                        source=selected_source(record)
+                        response=await page.goto(source,wait_until='domcontentloaded',timeout=30000)
                         if response is not None and response.status==429:
                             rate_limited.set()
                             raise RuntimeError('HTTP 429: provider rate limit; stopping further browser requests')
                         if response is None or response.status!=200:raise RuntimeError('HTTP '+str(response.status if response else 'no response'))
+                        if page.url!=source:raise RuntimeError('Financial source identity or reporting basis changed')
                         await page.locator('#top-ratios li').first.wait_for(timeout=10000)
                         if await page.locator('a[href*="/login/"]').count() and not await page.locator('a[href*="/logout/"]').count():
                             raise RuntimeError('Premium login expired')
@@ -128,6 +141,9 @@ async def main():
                             fields['peg_screener_label']=None
                             fields['peg_verified_url']=None
                             fields['peg_verified_at']=None
+                        for key in KEYS:
+                            if key not in extracted:fields[key]=None
+                        fields['premium_financial_source_url']=source
                         if not extracted:error='No validated custom ratio fields'
                     except Exception as exc:error=str(exc)[:160]
                     finally:await page.close()

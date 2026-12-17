@@ -43,6 +43,8 @@ def publish_progress(processed, available, failed, records=None):
         if sha:body["sha"]=sha
         with urllib.request.urlopen(urllib.request.Request(url,data=json.dumps(body).encode(),headers=headers,method="PUT"),timeout=15):pass
     except Exception:print("Private progress update unavailable",flush=True)
+from financial_source_policy import financial_source_quality
+
 async def main():
     # Retry only unsuccessful retrievals, not legitimately undisclosed ratios.
     # Stay within the workflow lifetime and respect provider access restrictions.
@@ -69,7 +71,7 @@ async def main():
                 base=re.sub(r"consolidated/$","",c["url"])
                 best=None
                 permanent_missing=0
-                for url in dict.fromkeys([base+"consolidated/",base]):
+                for url in dict.fromkeys([base,base+"consolidated/"]):
                     page=await context.new_page()
                     try:
                         response=await page.goto(url,wait_until="domcontentloaded",timeout=30000)
@@ -177,9 +179,13 @@ async def main():
                         candidate={"premium_ratios":premium_ratios,"ratios":ratios,"tables":tables,"source":page.url,"keyPoints":"\n".join(key_points)[:50000],"keyPointsDiagnostics":expansion}
                         if about:candidate["company_about"]=re.sub(r"https?://[^\s]+","", " ".join(" ".join(about).split())).strip()
                         has_annual=any(t["id"]=="profit-loss" and any(re.match(r"^Net Profit",r[0],re.I) for r in t["rows"] if r) for t in tables)
-                        score=(100 if has_annual else 0)+len(ratios)+len(tables)
+                        quality=financial_source_quality(tables)
+                        standalone=not page.url.rstrip("/").endswith("/consolidated")
+                        candidate["financial_basis"]="standalone" if standalone else "consolidated"
+                        candidate["financial_source_current"]=bool(quality[1])
+                        score=(*quality[:3],int(standalone),quality[3],int(has_annual),len(ratios)+len(tables))
                         if best is None or score>best[0]:best=(score,candidate,has_annual)
-                        if stopped or (has_annual and ratios):break
+                        if stopped or (standalone and quality[0] and ratios):break
                     except Exception:
                         pass
                     finally:
