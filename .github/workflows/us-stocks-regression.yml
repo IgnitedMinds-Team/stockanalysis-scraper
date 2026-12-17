@@ -83,13 +83,7 @@ jobs:
             echo "Excel generation and read-back passed."
           else
             echo "::error::Excel regression failed."
-            grep -E '^# (tests|pass|fail|cancelled|skipped|todo) [0-9]+
-            exit 1
-          fi
-      - name: Remove private checkout and test output
-        if: always()
-        run: rm -rf private-app "$RUNNER_TEMP/us-regression.log" "$RUNNER_TEMP/us-db.log" "$RUNNER_TEMP/us-excel.log" "$RUNNER_TEMP/us-excel-deps"
- "$RUNNER_TEMP/us-excel.log" || true
+            grep -E '^# (tests|pass|fail|cancelled|skipped|todo) [0-9]+$' "$RUNNER_TEMP/us-excel.log" || true
             exit 1
           fi
       - name: Remove private checkout and test output
