@@ -62,7 +62,7 @@ def collect(row, mode):
     accepted = {"NASDAQ":{"NMS","NGM","NCM","NASDAQ"},"NYSE":{"NYQ","NYSE"}}
     if ex not in accepted[row["exchange"]] or info.get("quoteType") != "EQUITY" or str(info.get("symbol","")).upper() != symbol.upper():
         return {"status":"identity_unverified","observed_exchange":ex,"quote_type":info.get("quoteType")}
-    result = {"status":"ok","provider":"Yahoo Finance","provider_symbol":symbol,"collected_at":datetime.now(timezone.utc).isoformat(),"profile":{k:info.get(k) for k in ("symbol","longName","exchange","quoteType","currency","sector","industry","marketCap","currentPrice")}}
+    result = {"status":"ok","provider":"Yahoo Finance","provider_symbol":symbol,"collected_at":datetime.now(timezone.utc).isoformat(),"profile":{k:info.get(k) for k in ("symbol","longName","exchange","quoteType","currency","financialCurrency","sector","industry","marketCap","currentPrice")}}
     if mode in ("full","fundamentals"):
         for name in ("income_stmt","quarterly_income_stmt","balance_sheet","quarterly_balance_sheet","cashflow","quarterly_cashflow"):
             result[name] = getattr(t,name).to_dict()
