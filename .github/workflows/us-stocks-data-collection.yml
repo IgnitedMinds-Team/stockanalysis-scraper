@@ -16,6 +16,10 @@ on:
       offset:
         type: number
         default: 0
+      collection_id:
+        description: 'Unique collection ID; reuse for resume'
+        type: string
+        required: true
 permissions:
   contents: read
 concurrency:
@@ -25,6 +29,7 @@ jobs:
   collect:
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    environment: us-private-collection
     env:
       US_UNIVERSE_URL: ${{ secrets.US_UNIVERSE_URL }}
       US_OUTPUT_URL: ${{ secrets.US_OUTPUT_URL }}
@@ -35,8 +40,14 @@ jobs:
       MODE: ${{ inputs.mode }}
       BATCH_SIZE: ${{ inputs.batch_size }}
       OFFSET: ${{ inputs.offset }}
+      COLLECTION_ID: ${{ inputs.collection_id }}
+      US_CHECKPOINT_PATH: ${{ runner.temp }}/us-checkpoint.json
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate collection ID
+        run: '[[ "$COLLECTION_ID" =~ ^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$ ]]'
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
