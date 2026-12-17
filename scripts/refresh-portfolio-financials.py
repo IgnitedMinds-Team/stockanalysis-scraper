@@ -46,7 +46,8 @@ async def main():
     # Retry only unsuccessful retrievals, not legitimately undisclosed ratios.
     # Stay within the workflow lifetime and respect provider access restrictions.
     loop=asyncio.get_running_loop()
-    deadline=loop.time()+155*60
+    deadline=loop.time()+24*60
+    max_attempts=2
     results=[None]*len(companies)
     pending=list(range(len(companies)))
     attempt=0
@@ -55,13 +56,14 @@ async def main():
     async with async_playwright() as p:
         browser=await p.chromium.launch(headless=True)
         context=await browser.new_context(storage_state=state)
-        while pending and not stopped and loop.time()<deadline:
+        while pending and not stopped and loop.time()<deadline and attempt<max_attempts:
             retry=[]
             for idx in pending:
                 if loop.time()>=deadline:
                     retry.append(idx)
                     continue
                 c=companies[idx]
+                await asyncio.to_thread(publish_progress,sum(r is not None for r in results),sum(bool(r) and r['status'] in ('Available','Partial') for r in results),sum(bool(r) and r['status']=='Unavailable' for r in results))
                 record={"ticker":c["ticker"],"isin":c.get("isin",""),"checked":stamp(),"status":"Unavailable"}
                 base=re.sub(r"consolidated/$","",c["url"])
                 best=None
@@ -95,12 +97,14 @@ async def main():
                         about=await page.locator(".company-profile .about p").all_text_contents()
                         # Optional historical evidence must not invalidate successfully retrieved financials.
                         chart_fields={}
+                        # Give optional chart evidence a separate, bounded budget.
+                        chart_deadline=min(deadline,loop.time()+30)
                         try:
-                            chart_fields=await collect_historical_pe(page)
+                            chart_fields=await asyncio.wait_for(collect_historical_pe(page),timeout=max(0.1,chart_deadline-loop.time()))
                             for metric in ('pb','ev_ebitda','ps'):
-                                if loop.time()+60>=deadline:break
+                                if loop.time()+3>=chart_deadline:break
                                 try:
-                                    chart_fields.update(await collect_alternative_medians(context,page.url,metric))
+                                    chart_fields.update(await asyncio.wait_for(collect_alternative_medians(context,page.url,metric),timeout=max(0.1,chart_deadline-loop.time())))
                                 except ChartAccessRestricted:raise
                                 except Exception:pass
                                 await asyncio.sleep(2.5)
@@ -144,7 +148,7 @@ async def main():
                               return false;
                             }""")
                             expansion["controlFound"]=bool(control)
-                            if control:
+                            if control and not stopped and loop.time()<deadline:
                                 await page.locator("[data-ppa-keypoints-expand=true]").click(timeout=5000)
                                 expansion["clicked"]=True
                                 # The expanded wiki can be a dialog with no repeated Key Points heading.
@@ -190,7 +194,7 @@ async def main():
                 if stopped:break
                 if record["status"]=="Unavailable" and permanent_missing<2:retry.append(idx)
                 available=sum(bool(r) and r["status"] in ("Available","Partial") for r in results)
-                finalized=sum(r is not None and (r["status"]!="Unavailable" or r.get("error")=="Financial source unavailable") for r in results)
+                finalized=sum(r is not None for r in results)
                 await asyncio.to_thread(publish_progress,finalized,available,finalized-available)
                 await asyncio.sleep(2.5)
             pending=retry
