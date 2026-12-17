@@ -25,17 +25,21 @@ if retry_companies and not retry_companies.issubset({row['company'] for row in r
 nightly=os.getenv('INCREMENTAL_REFRESH')=='true'
 ttl_hours=float(os.getenv('PREMIUM_TTL_HOURS','24'))
 now=datetime.datetime.now(datetime.timezone.utc)
+URL=re.compile(r'https://www\.screener\.in/company/(?:id/[0-9]+|(?:[A-Za-z0-9-]|&|%26)+)/(?:consolidated/)?')
 def selected_source(row):
     url=row.get('financial_source_url') or ''
     original=row.get('screener_url') or ''
     if row.get('financial_basis') not in ('standalone','consolidated') or row.get('financial_source_current') is not True:
         return None
     if not URL.fullmatch(url) or not URL.fullmatch(original):return None
-    if re.sub(r'consolidated/
+    if re.sub(r'consolidated/$','',url)!=re.sub(r'consolidated/$','',original):return None
+    if (row['financial_basis']=='consolidated') != url.endswith('/consolidated/'):return None
+    return url
+def fresh(row):
+    if not selected_source(row) or row.get('premium_financial_source_url')!=selected_source(row):return False
     if not nightly or not all(row.get(f) is not None for f in ('industry_pe','debt_equity','peg')) or row.get('peg_screener_label') not in ('PEG Ratio','PEG') or not row.get('peg_verified_url'):return False
     try:return (now-datetime.datetime.fromisoformat(row['premium_ratios_imported_at'])).total_seconds()<ttl_hours*3600
     except (KeyError,ValueError,TypeError):return False
-URL=re.compile(r'https://www\.screener\.in/company/(?:id/[0-9]+|(?:[A-Za-z0-9-]|&|%26)+)/(?:consolidated/)?')
 pending=[r for r in rows if not fresh(r)]
 print('Premium scope',len(rows),'scheduled',len(pending),'cached',len(rows)-len(pending),flush=True)
 KEYS=('industry_pe','debt_equity','peg')
