@@ -1,4 +1,4 @@
-import os, io, time, json, math, hashlib, subprocess
+import os, io, time, json, math, hashlib, subprocess, re
 from pathlib import Path
 from datetime import datetime, timezone
 from urllib.parse import urlparse
@@ -154,8 +154,16 @@ def direct_storage(body):
         try:
             result=subprocess.run(["node",str(bridge)],input=raw,capture_output=True,timeout=240,check=True)
             return json.loads(result.stdout)
-        except (subprocess.CalledProcessError,subprocess.TimeoutExpired):
-            if attempt==3: raise RuntimeError("Private GitHub storage operation failed") from None
+        except (subprocess.CalledProcessError,subprocess.TimeoutExpired) as exc:
+            code="TIMEOUT" if isinstance(exc,subprocess.TimeoutExpired) else "OTHER"
+            if isinstance(exc,subprocess.CalledProcessError):
+                stderr=exc.stderr or b""
+                if isinstance(stderr,bytes): stderr=stderr.decode("ascii",errors="ignore")
+                match=re.fullmatch(r"US_STORAGE_ERROR=(SHARD_SIZE|RECORD_SIZE|HTTP_(?:401|403|404|409|422|429|500|502|503|504)|RECORD_VALIDATION|CHECKPOINT_MISMATCH|INDEX_RACE|TIMEOUT|OTHER)\s*",stderr)
+                if match: code=match.group(1)
+            print("US_STORAGE_ERROR="+code,flush=True)
+            if code in {"SHARD_SIZE","RECORD_SIZE","RECORD_VALIDATION","CHECKPOINT_MISMATCH","HTTP_401","HTTP_404"} or attempt==3:
+                raise RuntimeError("Private GitHub storage operation failed") from None
             time.sleep(5*2**attempt)
 
 def direct_publish(records):
