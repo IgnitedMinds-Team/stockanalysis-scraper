@@ -3,6 +3,7 @@
 import asyncio, base64, datetime, json, os, re, sys, urllib.request, urllib.error
 from pathlib import Path
 from playwright.async_api import async_playwright
+from screener_ratio_parser import parse_ratio_rows
 
 request_id=os.environ["REQUEST_ID"]
 if not re.fullmatch(r"[a-f0-9-]{36}",request_id): raise SystemExit("Invalid request ID")
@@ -149,7 +150,9 @@ async def main():
                                 expansion["expandedChars"]=sum(map(len,key_points))
                         except Exception:
                             pass
-                        candidate={"ratios":ratios,"tables":tables,"source":page.url,"keyPoints":"\n".join(key_points)[:50000],"keyPointsDiagnostics":expansion}
+                        fields, ratio_errors = parse_ratio_rows([{"label":k,"value":v} for k,v in ratios])
+                        premium_ratios={"source":page.url,"checked":stamp(),"fields":fields,"status":"verified" if all(k in fields for k in ("peg","industry_pe","debt_equity")) else "missing_or_ambiguous_ratios"}
+                        candidate={"premium_ratios":premium_ratios,"ratios":ratios,"tables":tables,"source":page.url,"keyPoints":"\n".join(key_points)[:50000],"keyPointsDiagnostics":expansion}
                         if about:candidate["company_about"]=re.sub(r"https?://[^\s]+","", " ".join(" ".join(about).split())).strip()
                         has_annual=any(t["id"]=="profit-loss" and any(re.match(r"^Net Profit",r[0],re.I) for r in t["rows"] if r) for t in tables)
                         score=(100 if has_annual else 0)+len(ratios)+len(tables)

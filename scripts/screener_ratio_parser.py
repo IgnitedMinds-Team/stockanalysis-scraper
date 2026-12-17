@@ -16,6 +16,10 @@ OPTIONAL_LABELS = {
     "ev_ebitda": re.compile(r"^(?:ev|enterprise\s+value)\s*/\s*ebitda$", re.I),
     "cash_equivalents": re.compile(r"^cash\s+(?:and|&)\s+cash\s+equivalents$", re.I),
 }
+for years in (3, 5, 7, 10):
+    OPTIONAL_LABELS[f"median_pe_{years}y"] = re.compile(
+        rf"^(?:median\s+p\s*/?\s*e\s+{years}\s*(?:years?|yrs?)|{years}\s*(?:years?|yrs?)\s+median\s+p\s*/?\s*e|historical\s+p\s*/?\s*e\s+{years}\s*(?:years?|yrs?))$", re.I
+    )
 AMOUNT = re.compile(r"^\s*(?:₹|INR|Rs\.?)?\s*([-+]?(?:\d+(?:,\d+)*(?:\.\d+)?|\d*\.\d+))\s*(?:Cr\.?|crore)\s*$", re.I)
 NUMBER = re.compile(r"^[-+]?(?:\d+(?:,\d{3})*(?:\.\d+)?|\d*\.\d+)\s*(?:%|x)?$", re.I)
 
@@ -40,6 +44,9 @@ def parse_ratio_rows(rows):
                 failures.append({"metric": key, "reason": "Non-numeric or mixed value for exact label"})
                 continue
             value = float((amount.group(1) if amount else raw.rstrip(" %xX")).replace(",", ""))
+            if key.startswith("median_pe_") and (value <= 0 or raw.endswith("%")):
+                failures.append({"metric": key, "reason": "Historical PE must be a positive multiple"})
+                continue
             if not math.isfinite(value):
                 failures.append({"metric": key, "reason": "Non-finite ratio"})
                 continue

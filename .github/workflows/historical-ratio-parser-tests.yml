@@ -1,0 +1,22 @@
+name: Historical ratio parser tests
+on:
+  push:
+    branches: [fix/historical-premium-medians]
+  pull_request:
+    paths:
+      - 'scripts/screener_ratio_parser.py'
+      - 'scripts/test_screener_ratio_parser.py'
+      - 'scripts/refresh-portfolio-financials.py'
+      - '.github/workflows/historical-ratio-parser-tests.yml'
+permissions:
+  contents: read
+jobs:
+  parser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m unittest discover -s scripts -p test_screener_ratio_parser.py -v
+      - run: python -m py_compile scripts/refresh-portfolio-financials.py scripts/refresh-small-cap-premium.py
