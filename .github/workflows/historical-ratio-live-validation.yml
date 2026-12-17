@@ -1,11 +1,14 @@
 name: Historical ratio live validation
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/historical-ratio-live-validation.yml', 'scripts/validate-historical-ratios.py']
 permissions:
   contents: read
 jobs:
   validate:
-    if: github.ref == 'refs/heads/fix/historical-premium-medians'
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/fix/historical-premium-medians'
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
