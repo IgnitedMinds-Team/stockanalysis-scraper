@@ -37,7 +37,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: IgnitedMinds-Team/stockanalysis
-          ref: 21178761bff0eb091e1c9da1d0079c0eee808a22
+          ref: bf86817ffe0ff6db6c8f9e5bdd3fc994f3cea697
           token: ${{ secrets.US_APP_READ_TOKEN }}
           persist-credentials: false
           path: private-app
@@ -72,6 +72,19 @@ jobs:
             echo "::error::PostgreSQL integration failed; inspect privately."
             exit 1
           fi
+      - name: Run Excel workbook generation and read-back tests
+        working-directory: private-app
+        shell: bash
+        run: |
+          set -e
+          npm install --prefix "$RUNNER_TEMP/us-excel-deps" --no-audit --no-fund --ignore-scripts exceljs@4.4.0
+          export US_EXCELJS_PATH="$RUNNER_TEMP/us-excel-deps/node_modules/exceljs"
+          if node --test us-stocks/export.test.js > "$RUNNER_TEMP/us-excel.log" 2>&1; then
+            echo "Excel generation and read-back passed."
+          else
+            echo "::error::Excel regression failed; inspect privately."
+            exit 1
+          fi
       - name: Remove private checkout and test output
         if: always()
-        run: rm -rf private-app "$RUNNER_TEMP/us-regression.log" "$RUNNER_TEMP/us-db.log"
+        run: rm -rf private-app "$RUNNER_TEMP/us-regression.log" "$RUNNER_TEMP/us-db.log" "$RUNNER_TEMP/us-excel.log" "$RUNNER_TEMP/us-excel-deps"
