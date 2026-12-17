@@ -4,6 +4,7 @@ import asyncio, base64, datetime, json, os, re, sys, urllib.request, urllib.erro
 from pathlib import Path
 from playwright.async_api import async_playwright
 from screener_ratio_parser import parse_ratio_rows
+from historical_chart import collect_historical_pe, collect_alternative_medians, ChartAccessRestricted
 
 request_id=os.environ["REQUEST_ID"]
 if not re.fullmatch(r"[a-f0-9-]{36}",request_id): raise SystemExit("Invalid request ID")
@@ -92,6 +93,21 @@ async def main():
                         ratios=await page.locator("#top-ratios li").evaluate_all("""items=>items.map(li=>[li.querySelector('.name')?.textContent?.trim()||'',li.querySelector('.number')?.textContent?.trim()||'']).filter(x=>x[0]&&x[1])""")
                         tables=await page.evaluate("""()=>['quarters','profit-loss','balance-sheet','cash-flow','ratios','shareholding','peers'].flatMap(id=>{const t=document.querySelector('#'+id+' table');if(!t)return [];const rows=Array.from(t.rows,r=>Array.from(r.cells,c=>c.innerText.trim()));const prefix=(document.querySelector('#'+id)?.innerText||'').split(rows[0]?.join('\\t')||'\\u0000')[0];const scope=prefix.match(/\\b(Consolidated|Standalone)\\s+Figures\\b/i);const basis=scope?scope[1].toLowerCase():'unspecified';return rows.length>1?[{id,basis,headers:rows[0],rows:rows.slice(1)}]:[]})""")
                         about=await page.locator(".company-profile .about p").all_text_contents()
+                        # Optional historical evidence must not invalidate successfully retrieved financials.
+                        chart_fields={}
+                        try:
+                            chart_fields=await collect_historical_pe(page)
+                            for metric in ('pb','ev_ebitda','ps'):
+                                if loop.time()+60>=deadline:break
+                                try:
+                                    chart_fields.update(await collect_alternative_medians(context,page.url,metric))
+                                except ChartAccessRestricted:raise
+                                except Exception:pass
+                                await asyncio.sleep(2.5)
+                        except ChartAccessRestricted:
+                            stopped=True
+                        except Exception:
+                            pass
                         # Keep preview and expanded wiki text separate until the expanded content is loaded.
                         async def read_key_points():
                             return await page.evaluate(r"""()=>{
@@ -151,13 +167,14 @@ async def main():
                         except Exception:
                             pass
                         fields, ratio_errors = parse_ratio_rows([{"label":k,"value":v} for k,v in ratios])
+                        fields.update(chart_fields)
                         premium_ratios={"source":page.url,"checked":stamp(),"fields":fields,"status":"verified" if all(k in fields for k in ("peg","industry_pe","debt_equity")) else "missing_or_ambiguous_ratios"}
                         candidate={"premium_ratios":premium_ratios,"ratios":ratios,"tables":tables,"source":page.url,"keyPoints":"\n".join(key_points)[:50000],"keyPointsDiagnostics":expansion}
                         if about:candidate["company_about"]=re.sub(r"https?://[^\s]+","", " ".join(" ".join(about).split())).strip()
                         has_annual=any(t["id"]=="profit-loss" and any(re.match(r"^Net Profit",r[0],re.I) for r in t["rows"] if r) for t in tables)
                         score=(100 if has_annual else 0)+len(ratios)+len(tables)
                         if best is None or score>best[0]:best=(score,candidate,has_annual)
-                        if has_annual and ratios:break
+                        if stopped or (has_annual and ratios):break
                     except Exception:
                         pass
                     finally:
