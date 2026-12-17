@@ -4,6 +4,7 @@ from urllib.parse import urlparse
 import requests
 import openpyxl
 import yfinance as yf
+from edgar import Edgar
 
 def universe(raw, exchange):
     book = openpyxl.load_workbook(io.BytesIO(raw), read_only=True, data_only=True)
@@ -63,7 +64,7 @@ def collect(row, mode):
     if ex not in accepted[row["exchange"]] or info.get("quoteType") != "EQUITY" or str(info.get("symbol","")).upper() != symbol.upper():
         return {"status":"identity_unverified","observed_exchange":ex,"quote_type":info.get("quoteType")}
     result = {"status":"ok","provider":"Yahoo Finance","provider_symbol":symbol,"collected_at":datetime.now(timezone.utc).isoformat(),"profile":{k:info.get(k) for k in ("symbol","longName","exchange","quoteType","currency","financialCurrency","sector","industry","marketCap","currentPrice")}}
-    if mode in ("full","fundamentals"):
+    if mode in ("full","fundamentals","research"):
         for name in ("income_stmt","quarterly_income_stmt","balance_sheet","quarterly_balance_sheet","cashflow","quarterly_cashflow"):
             result[name] = getattr(t,name).to_dict()
         result["ratios"] = {k:info.get(k) for k in ("trailingPE","forwardPE","priceToBook","enterpriseToEbitda","returnOnEquity","debtToEquity","operatingMargins","trailingPegRatio","heldPercentInsiders","heldPercentInstitutions","targetMeanPrice","numberOfAnalystOpinions")}
@@ -94,6 +95,8 @@ def main():
     if not 1<=size<=200 or offset<0: raise ValueError("Invalid batch")
     batch=rows[offset:offset+size]
     failures=0
+    agent=os.getenv('SEC_USER_AGENT')
+    edgar=Edgar(agent) if agent else None
     for i,row in enumerate(batch):
         for attempt in range(3):
             try:
@@ -102,6 +105,11 @@ def main():
             except Exception as exc:
                 result={"status":"failed","error_type":type(exc).__name__}
                 if attempt<2: time.sleep(15*2**attempt)
+        if edgar and os.getenv("MODE") in ("full","fundamentals","research"):
+            try:
+                result["sec_evidence"]=edgar.collect(row)
+            except Exception as exc:
+                result["sec_evidence"]={"status":"failed","error_type":type(exc).__name__}
         # Receiver must upsert successful fields, preserve older data on failures.
         response=session.post(endpoint("US_OUTPUT_URL"),json=clean({"identity":row,"result":result}),timeout=60)
         response.raise_for_status()
