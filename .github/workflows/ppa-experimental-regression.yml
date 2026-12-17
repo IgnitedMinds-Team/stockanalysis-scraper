@@ -14,7 +14,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: IgnitedMinds-Team/stockanalysis
-          ref: 7cf6e6669697f8c420d04944cee6a54700c84270
+          ref: e0194dedaf39b7af68359236103ee2d98b15d934
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
@@ -63,3 +63,14 @@ jobs:
             rm -f /tmp/ppa-test.log
           done
           exit "$failed"
+      - name: Generate synthetic Excel previews
+        env:
+          PPA_SYNTHETIC_PREVIEW: '1'
+        run: node scripts/test-ppa-experimental-export.mjs
+      - name: Retain synthetic workbooks
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ppa-layout-preview
+          path: ppa-layout-preview/*.xlsx
+          if-no-files-found: error
+          retention-days: 7
