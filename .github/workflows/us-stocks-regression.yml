@@ -23,7 +23,7 @@ jobs:
       - run: python -m unittest discover -s us_stocks -p 'test_*.py'
   application:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     environment: us-private-regression
     steps:
       - name: Require scoped private repository read access
@@ -37,7 +37,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: IgnitedMinds-Team/stockanalysis
-          ref: d6043ff508f4292efd08d6672208f6e4991c68b8
+          ref: bdf894251b93695ccae80d75dbf5daca3f54c0cf
           token: ${{ secrets.US_APP_READ_TOKEN }}
           persist-credentials: false
           path: private-app
@@ -86,6 +86,21 @@ jobs:
             grep -E '^# (tests|pass|fail|cancelled|skipped|todo) [0-9]+$' "$RUNNER_TEMP/us-excel.log" || true
             exit 1
           fi
+      - name: Run isolated Chromium browser smoke tests
+        working-directory: private-app
+        shell: bash
+        run: |
+          set -e
+          npm install --prefix "$RUNNER_TEMP/us-browser-deps" --no-audit --no-fund --ignore-scripts playwright@1.58.2
+          export US_PLAYWRIGHT_PATH="$RUNNER_TEMP/us-browser-deps/node_modules/playwright"
+          "$RUNNER_TEMP/us-browser-deps/node_modules/.bin/playwright" install --with-deps chromium
+          if node us-stocks/browser.test.js > "$RUNNER_TEMP/us-browser.log" 2>&1; then
+            echo "Browser smoke tests passed."
+          else
+            echo "::error::Browser regression failed."
+            grep -E '^BROWSER_STAGE=[a-z-]+$' "$RUNNER_TEMP/us-browser.log" || true
+            exit 1
+          fi
       - name: Remove private checkout and test output
         if: always()
-        run: rm -rf private-app "$RUNNER_TEMP/us-regression.log" "$RUNNER_TEMP/us-db.log" "$RUNNER_TEMP/us-excel.log" "$RUNNER_TEMP/us-excel-deps"
+        run: rm -rf private-app "$RUNNER_TEMP/us-regression.log" "$RUNNER_TEMP/us-db.log" "$RUNNER_TEMP/us-excel.log" "$RUNNER_TEMP/us-excel-deps" "$RUNNER_TEMP/us-browser.log" "$RUNNER_TEMP/us-browser-deps"
