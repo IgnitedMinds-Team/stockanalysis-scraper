@@ -43,6 +43,35 @@ def publish_progress(processed, available, failed, records=None):
         if sha:body["sha"]=sha
         with urllib.request.urlopen(urllib.request.Request(url,data=json.dumps(body).encode(),headers=headers,method="PUT"),timeout=15):pass
     except Exception:print("Private progress update unavailable",flush=True)
+def financial_periods(table, today):
+    """Use dated statement columns, never the scrape time or an undated TTM label."""
+    periods=[]
+    for header in table.get("headers",[]):
+        try:
+            date=datetime.datetime.strptime(str(header).strip(),"%b %Y").date()
+            # Month end, including leap years.
+            following=date.replace(day=28)+datetime.timedelta(days=4)
+            end=following.replace(day=1)-datetime.timedelta(days=1)
+            if end<=today:periods.append(end)
+        except (ValueError,TypeError):
+            continue
+    return periods
+
+def financial_source_quality(tables, today=None):
+    today=today or datetime.datetime.now(datetime.timezone.utc).date()
+    annual=next((t for t in tables if t.get("id")=="profit-loss"),{})
+    quarterly=next((t for t in tables if t.get("id")=="quarters"),{})
+    annual_periods=financial_periods(annual,today)
+    quarterly_periods=financial_periods(quarterly,today)
+    latest=max(annual_periods+quarterly_periods,default=datetime.date.min)
+    # This is source selection, not relaxation of downstream financial validation.
+    annual_current=bool(annual_periods and (today-max(annual_periods)).days<=550)
+    current=(today-latest).days<=210 and annual_current
+    labels=[str(row[0]).strip() for row in annual.get("rows",[]) if row]
+    core=all(any(re.match(pattern,label,re.I) for label in labels) for pattern in (r"^Sales|^Revenue",r"^Net Profit",r"^EPS"))
+    complete=core and bool(annual_periods)
+    return (int(current and complete),int(current),int(complete),latest.toordinal())
+
 async def main():
     # Retry only unsuccessful retrievals, not legitimately undisclosed ratios.
     # Stay within the workflow lifetime and respect provider access restrictions.
@@ -69,7 +98,7 @@ async def main():
                 base=re.sub(r"consolidated/$","",c["url"])
                 best=None
                 permanent_missing=0
-                for url in dict.fromkeys([base+"consolidated/",base]):
+                for url in dict.fromkeys([base,base+"consolidated/"]):
                     page=await context.new_page()
                     try:
                         response=await page.goto(url,wait_until="domcontentloaded",timeout=30000)
@@ -177,9 +206,13 @@ async def main():
                         candidate={"premium_ratios":premium_ratios,"ratios":ratios,"tables":tables,"source":page.url,"keyPoints":"\n".join(key_points)[:50000],"keyPointsDiagnostics":expansion}
                         if about:candidate["company_about"]=re.sub(r"https?://[^\s]+","", " ".join(" ".join(about).split())).strip()
                         has_annual=any(t["id"]=="profit-loss" and any(re.match(r"^Net Profit",r[0],re.I) for r in t["rows"] if r) for t in tables)
-                        score=(100 if has_annual else 0)+len(ratios)+len(tables)
+                        quality=financial_source_quality(tables)
+                        standalone=not page.url.rstrip("/").endswith("/consolidated")
+                        candidate["financial_basis"]="standalone" if standalone else "consolidated"
+                        candidate["financial_source_current"]=bool(quality[1])
+                        score=(*quality[:3],int(standalone),quality[3],int(has_annual),len(ratios)+len(tables))
                         if best is None or score>best[0]:best=(score,candidate,has_annual)
-                        if stopped or (has_annual and ratios):break
+                        if stopped or (standalone and quality[0] and ratios):break
                     except Exception:
                         pass
                     finally:
