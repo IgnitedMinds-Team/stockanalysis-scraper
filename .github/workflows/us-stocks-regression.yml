@@ -1,7 +1,7 @@
 name: US Stocks - Regression Tests
 on:
   push:
-    branches: [feature/us-stocks]
+    branches: [main]
     paths:
       - 'us_stocks/**'
       - '.github/workflows/us-stocks-regression.yml'
@@ -22,6 +22,7 @@ jobs:
       - run: pip install -r us_stocks/requirements.txt
       - run: python -m unittest discover -s us_stocks -p 'test_*.py'
   application:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     environment: us-private-regression
@@ -37,7 +38,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: IgnitedMinds-Team/stockanalysis
-          ref: ca02b258aa29816292ef307cec7389199e04773a
+          ref: main
           token: ${{ secrets.US_APP_READ_TOKEN }}
           persist-credentials: false
           path: private-app
@@ -48,7 +49,7 @@ jobs:
         working-directory: private-app
         shell: bash
         run: |
-          if node --test us-stocks/regression.test.js > "$RUNNER_TEMP/us-regression.log" 2>&1; then
+          if node --test us-stocks/regression.test.js us-stocks/sec-ingestion.test.js us-stocks/sec-screening.test.js > "$RUNNER_TEMP/us-regression.log" 2>&1; then
             echo "Application regression passed."
           else
             echo "::error::Application regression failed; inspect privately."
