@@ -1,6 +1,6 @@
 import unittest
 from datetime import datetime, timezone
-from edgar import annual_facts, recent_filings, Edgar
+from edgar import annual_facts, quarterly_facts, recent_filings, Edgar
 from research import news_records, safe_url
 from unittest.mock import patch
 
@@ -42,3 +42,29 @@ class TestResearch(unittest.TestCase):
         item={"content":{"title":"Earnings date","canonicalUrl":{"url":"https://example.com/a"},"pubDate":"2025-01-31T12:00:00Z","provider":{"displayName":"Example"}}}
         rows=news_records([item],now)
         self.assertEqual(rows[0]["publisher"],"Example")
+
+class TestExpandedSEC(unittest.TestCase):
+    def test_periods_and_units(self):
+        annual={"start":"2023-01-01","end":"2023-12-31","filed":"2024-02-01","form":"10-K","fp":"FY","accn":"0000000001-24-000001","val":100}
+        quarter=dict(annual,start="2024-04-01",end="2024-06-30",filed="2024-08-01",form="10-Q",fp="Q2",val=30)
+        ytd=dict(quarter,start="2024-01-01",val=55)
+        q4=dict(annual,start="2023-10-01",val=28)
+        instant={k:v for k,v in annual.items() if k!="start"}
+        data={"facts":{"us-gaap":{
+            "Revenues":{"units":{"USD":[annual,quarter,ytd,q4],"EUR":[dict(annual,val=999)]}},
+            "NetCashProvidedByUsedInOperatingActivities":{"units":{"USD":[annual,ytd]}},
+            "LongTermDebtNoncurrent":{"units":{"USD":[dict(instant,val=40)]}},
+            "EarningsPerShareBasic":{"units":{"USD/shares":[dict(annual,val=2.5)]}}
+        }}}
+        a=annual_facts(data); q=quarterly_facts(data)
+        self.assertEqual(a["2023-12-31"]["Total Revenue"]["value"],100)
+        self.assertEqual(a["2023-12-31"]["Long Term Debt Noncurrent"]["value"],40)
+        self.assertEqual(a["2023-12-31"]["Basic EPS"]["value"],2.5)
+        self.assertNotIn("Short Term Borrowings",a["2023-12-31"])
+        self.assertEqual(q["2024-06-30"]["Total Revenue"]["value"],30)
+        self.assertEqual(q["2023-12-31"]["Total Revenue"]["value"],28)
+        self.assertNotIn("Operating Cash Flow",q["2024-06-30"])
+    def test_invalid_facts_excluded(self):
+        base={"start":"2023-01-01","end":"2023-12-31","filed":"2024-02-01","form":"10-K","fp":"FY","accn":"0000000001-24-000001","val":100}
+        data={"facts":{"us-gaap":{"Revenues":{"units":{"USD":[dict(base,val=float("nan")),dict(base,val=True),dict(base,filed="2023-01-01"),dict(base,accn="invalid")]}}}}}
+        self.assertEqual(annual_facts(data),{})
