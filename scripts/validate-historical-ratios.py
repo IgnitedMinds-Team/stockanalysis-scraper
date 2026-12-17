@@ -89,7 +89,7 @@ async def main():
                             selected=True
                             await page.wait_for_timeout(2000)
                             break
-                    controls = page.get_by_text(re.compile(r"^(?:P\s*/?\s*E|Price\s*(?:to|/|-)\s*Earnings(?:\s+Ratio)?|PE\s*[-/]\s*EPS)$", re.I), exact=True)
+                    controls = page.get_by_text(re.compile(r"^(?:P\s*/?\s*E(?:\s+Ratio)?|Price\s*(?:to|/|-)\s*Earnings(?:\s+Ratio)?|PE\s*[-/]\s*EPS)$", re.I), exact=True)
                     clicked = selected
                     for i in range(0 if selected else await controls.count()):
                         item = controls.nth(i)
@@ -101,7 +101,7 @@ async def main():
                                 break
                     if clicked:
                         await page.wait_for_timeout(2000)
-                        period = page.get_by_text(re.compile(r"^(?:10\s*(?:Y|Yr|Years?)|Max)$",re.I),exact=True)
+                        period = page.get_by_text(re.compile(r"^10\s*(?:Y|Yr|Years?)$",re.I),exact=True)
                         for i in range(await period.count()):
                             item=period.nth(i)
                             if await item.is_visible() and await item.evaluate("e=>!!e.closest('button,a,[role=button],label')"):
@@ -145,11 +145,13 @@ async def main():
                         except Exception:
                             continue
                         if isinstance(payload,dict):
+                            print(symbol,"chart payload known keys",[k for k in ("labels","dates","datasets") if k in payload],flush=True)
                             datasets=payload.get("datasets",[])
                             print(symbol,"chart dataset count",len(datasets) if isinstance(datasets,list) else 0,flush=True)
                             if isinstance(datasets,list):
                                 for ds in datasets:
                                     if not isinstance(ds,dict):continue
+                                    print(symbol,"dataset known keys",[k for k in ("metric","label","values","dates","data") if k in ds],flush=True)
                                     metric=str(ds.get("metric",""))
                                     label=str(ds.get("label",""))
                                     if re.fullmatch(r"[A-Za-z0-9 /_-]{0,60}",metric) and re.fullmatch(r"[A-Za-z0-9 /_.:-]{0,80}",label):
