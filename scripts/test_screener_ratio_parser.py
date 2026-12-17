@@ -102,6 +102,21 @@ class ScreenerRatioParserTests(unittest.TestCase):
         ])
         self.assertNotIn("median_pe_3y", values)
 
+    def test_screener_historical_pe_labels(self):
+        values, _ = parse_ratio_rows([
+            {"label": f"Historical PE {n}Years", "value": str(n + 20)}
+            for n in (3, 5, 7, 10)
+        ])
+        self.assertEqual([values[f"median_pe_{n}y"]["value"] for n in (3, 5, 7, 10)], [23, 25, 27, 30])
+
+    def test_historical_alias_duplicate_rejected(self):
+        values, _ = parse_ratio_rows([
+            {"label": "Historical PE 3Years", "value": "23"},
+            {"label": "Median PE 3 years", "value": "24"},
+            {"label": "Historical PE 2Years", "value": "22"},
+        ])
+        self.assertFalse(any(k.startswith("median_pe_") for k in values))
+
 
 if __name__ == "__main__":
     unittest.main()
