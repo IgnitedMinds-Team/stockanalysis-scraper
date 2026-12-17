@@ -8,26 +8,42 @@ import yfinance as yf
 def universe(raw, exchange):
     book = openpyxl.load_workbook(io.BytesIO(raw), read_only=True, data_only=True)
     records = {}
-    for sheet in book:
-        if sheet.title.upper() not in ("NASDAQ", "NYSE"):
-            continue
-        header = None
-        for row in sheet.values:
-            cells = [str(x or "").strip().lower() for x in row]
-            if any(x in cells for x in ("symbol","ticker","stock symbol")):
-                header = cells
+    try:
+        for sheet in book:
+            if sheet.title.upper() not in ("NASDAQ", "NYSE"):
                 continue
-            if not header:
-                continue
-            data = dict(zip(header,row))
-            ticker = str(data.get("symbol") or data.get("ticker") or data.get("stock symbol") or "").strip().upper()
-            ex = str(data.get("exchange") or sheet.title).strip().upper().replace("NYSEFLOOR","NYSE")
-            if not ticker or ex not in ("NASDAQ","NYSE") or (exchange != "All" and ex != exchange):
-                continue
-            records[(ex,ticker)] = {"ticker":ticker,"exchange":ex,"source":data}
-    if not records:
+            header = None
+            sector = None
+            for row in sheet.values:
+                cells = [str(x or "").strip().lower() for x in row]
+                if not any(cells):
+                    continue
+                first = str(row[0] or "").strip()
+                if "—" in first and not any(cells[1:]):
+                    sector = first.split("—", 1)[0].strip()
+                    header = None
+                    continue
+                if any(x in cells for x in ("symbol","ticker","stock symbol")) and "exchange" in cells:
+                    header = cells
+                    continue
+                if not header:
+                    continue
+                data = dict(zip(header,row))
+                ticker = str(data.get("symbol") or data.get("ticker") or data.get("stock symbol") or "").strip().upper()
+                ex = str(data.get("exchange") or "").strip().upper().replace("NYSEFLOOR","NYSE")
+                if not ticker or not data.get("company name") or ex not in ("NASDAQ","NYSE"):
+                    continue
+                records.setdefault((ex,ticker), {"ticker":ticker,"exchange":ex,"sector":sector,"source":data})
+    finally:
+        book.close()
+    counts = {}
+    for ex,ticker in records:
+        counts[ticker] = counts.get(ticker,0)+1
+    rows = [dict(row, cross_exchange_conflict=counts[row["ticker"]]>1)
+            for row in records.values() if exchange=="All" or row["exchange"]==exchange]
+    if not rows:
         raise ValueError("No matching universe records; check workbook headers")
-    return list(records.values())
+    return rows
 
 def clean(v):
     if isinstance(v, dict): return {str(k):clean(x) for k,x in v.items()}
@@ -44,7 +60,7 @@ def collect(row, mode):
     info = t.get_info()
     ex = str(info.get("exchange","")).upper()
     accepted = {"NASDAQ":{"NMS","NGM","NCM","NASDAQ"},"NYSE":{"NYQ","NYSE"}}
-    if ex not in accepted[row["exchange"]] or info.get("quoteType") != "EQUITY":
+    if ex not in accepted[row["exchange"]] or info.get("quoteType") != "EQUITY" or str(info.get("symbol","")).upper() != symbol.upper():
         return {"status":"identity_unverified","observed_exchange":ex,"quote_type":info.get("quoteType")}
     result = {"status":"ok","provider":"Yahoo Finance","provider_symbol":symbol,"collected_at":datetime.now(timezone.utc).isoformat(),"profile":{k:info.get(k) for k in ("symbol","longName","exchange","quoteType","currency","sector","industry","marketCap","currentPrice")}}
     if mode in ("full","fundamentals"):
