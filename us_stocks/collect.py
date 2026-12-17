@@ -1,4 +1,5 @@
-import os, io, time, json, math
+import os, io, time, json, math, hashlib
+from pathlib import Path
 from datetime import datetime, timezone
 from urllib.parse import urlparse
 import requests
@@ -63,7 +64,7 @@ def collect(row, mode):
     ex = str(info.get("exchange","")).upper()
     accepted = {"NASDAQ":{"NMS","NGM","NCM","NASDAQ"},"NYSE":{"NYQ","NYSE"}}
     if ex not in accepted[row["exchange"]] or info.get("quoteType") != "EQUITY" or str(info.get("symbol","")).upper() != symbol.upper():
-        return {"status":"identity_unverified","observed_exchange":ex,"quote_type":info.get("quoteType")}
+        return {"status":"identity_unverified","collected_at":datetime.now(timezone.utc).isoformat(),"observed_exchange":ex,"quote_type":info.get("quoteType")}
     result = {"status":"ok","provider":"Yahoo Finance","provider_symbol":symbol,"collected_at":datetime.now(timezone.utc).isoformat(),"profile":{k:info.get(k) for k in ("symbol","longName","exchange","quoteType","currency","financialCurrency","sector","industry","marketCap","currentPrice")}}
     if mode in ("full","fundamentals","research"):
         for name in ("income_stmt","quarterly_income_stmt","balance_sheet","quarterly_balance_sheet","cashflow","quarterly_cashflow"):
@@ -86,39 +87,101 @@ def endpoint(key):
         raise ValueError("Private endpoint must use HTTPS")
     return url
 
+def publish(session, url, records, sleep=time.sleep):
+    # Limit request size as well as record count. Retry identical payloads.
+    body={"records":records}
+    raw=json.dumps(body,ensure_ascii=True,separators=(",",":"),allow_nan=False).encode()
+    if len(raw)>2800000:
+        if len(records)==1: raise ValueError("Individual record exceeds publication limit")
+        mid=len(records)//2
+        publish(session,url,records[:mid],sleep)
+        publish(session,url,records[mid:],sleep)
+        return
+    for attempt in range(4):
+        try:
+            response=session.post(url,data=raw,headers={"Content-Type":"application/json"},timeout=120,allow_redirects=False)
+            if response.status_code in (408,409,429,500,502,503,504):
+                if attempt==3: raise RuntimeError("Publication retries exhausted")
+            else:
+                response.raise_for_status()
+                if response.status_code!=200: raise RuntimeError("Unexpected publication response")
+                ack=response.json()
+                if ack.get("accepted") is not True or ack.get("count")!=len(records):
+                    raise RuntimeError("Invalid publication acknowledgement")
+                return
+        except (requests.Timeout,requests.ConnectionError):
+            if attempt==3: raise
+        sleep(5*2**attempt)
+
+def batch_fingerprint(rows,mode):
+    payload={"rows":[[r["exchange"],r["ticker"]] for r in rows],"mode":mode}
+    return hashlib.sha256(json.dumps(payload,separators=(",",":")).encode()).hexdigest()
+
+def load_checkpoint(path,fingerprint):
+    if not path.exists(): return set(),set()
+    data=json.loads(path.read_text())
+    if data.get("fingerprint")!=fingerprint: raise ValueError("Checkpoint does not match collection batch")
+    return set(data.get("completed",[])),set(data.get("failed",[]))
+
+def save_checkpoint(path,fingerprint,completed,failed):
+    path.parent.mkdir(parents=True,exist_ok=True)
+    temp=path.with_suffix(".tmp")
+    temp.write_text(json.dumps({"fingerprint":fingerprint,"completed":sorted(completed),"failed":sorted(failed)}))
+    os.replace(temp,path)
+
 def main():
     if os.getenv("US_YAHOO_AUTHORIZED") != "true":
         raise RuntimeError("Enable authorized Yahoo data use before collection")
     session=requests.Session()
     session.headers["Authorization"]="Bearer "+os.environ["US_DATA_TOKEN"]
-    response=session.get(endpoint("US_UNIVERSE_URL"),timeout=60)
+    response=session.get(endpoint("US_UNIVERSE_URL"),timeout=60,allow_redirects=False)
     response.raise_for_status()
     rows=universe(response.content,os.getenv("EXCHANGE","All"))
     size=int(os.getenv("BATCH_SIZE","50")); offset=int(os.getenv("OFFSET","0"))
     if not 1<=size<=200 or offset<0: raise ValueError("Invalid batch")
     batch=rows[offset:offset+size]
-    failures=0
-    agent=os.getenv('SEC_USER_AGENT')
+    if not batch: raise ValueError("No securities in requested batch")
+    mode=os.getenv("MODE","validate")
+    fingerprint=batch_fingerprint(batch,mode)
+    checkpoint=Path(os.getenv("US_CHECKPOINT_PATH",".us-checkpoint.json"))
+    completed,failed=load_checkpoint(checkpoint,fingerprint)
+    allowed={r["exchange"]+"|"+r["ticker"] for r in batch}
+    if not completed<=allowed or not failed<=allowed or completed&failed: raise ValueError("Invalid checkpoint")
+    pending=[]
+    agent=os.getenv("SEC_USER_AGENT")
     edgar=Edgar(agent) if agent else None
-    for i,row in enumerate(batch):
+    def flush():
+        if not pending: return
+        publish(session,endpoint("US_OUTPUT_URL"),pending)
+        for item in pending:
+            row=item["identity"]; k=row["exchange"]+"|"+row["ticker"]
+            if item["result"]["status"]=="ok":
+                completed.add(k); failed.discard(k)
+            else: failed.add(k)
+        save_checkpoint(checkpoint,fingerprint,completed,failed)
+        pending.clear()
+        print(f"Published {len(completed)}/{len(batch)} successful; {len(failed)} non-success",flush=True)
+    for row in batch:
+        k=row["exchange"]+"|"+row["ticker"]
+        if k in completed: continue
         for attempt in range(3):
             try:
-                result=collect(row,os.getenv("MODE","validate"))
+                result=collect(row,mode)
                 break
             except Exception as exc:
                 result={"status":"failed","error_type":type(exc).__name__}
                 if attempt<2: time.sleep(15*2**attempt)
-        if edgar and os.getenv("MODE") in ("full","fundamentals","research"):
+        result.setdefault("collected_at",datetime.now(timezone.utc).isoformat())
+        if edgar and mode in ("full","fundamentals","research"):
             try:
                 result["sec_evidence"]=edgar.collect(row)
+                result["sec_evidence"]["collected_at"]=datetime.now(timezone.utc).isoformat()
             except Exception as exc:
                 result["sec_evidence"]={"status":"failed","error_type":type(exc).__name__}
-        # Receiver must upsert successful fields, preserve older data on failures.
-        response=session.post(endpoint("US_OUTPUT_URL"),json=clean({"identity":row,"result":result}),timeout=60)
-        response.raise_for_status()
-        failures+=result["status"]!="ok"
-        print(f"Processed {i+1}/{len(batch)}; non-success {failures}",flush=True)
+        pending.append(clean({"identity":row,"result":result}))
+        if len(pending)>=5: flush()
         time.sleep(2)
-    if failures: raise SystemExit(1)
+    flush()
+    if failed: raise SystemExit(1)
 
 if __name__=="__main__": main()
