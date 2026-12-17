@@ -190,6 +190,7 @@ def main():
         response=session.get(endpoint("US_UNIVERSE_URL"),timeout=60,allow_redirects=False)
         response.raise_for_status()
         raw=response.content
+    print("US_STAGE=universe-parse",flush=True)
     rows=universe(raw,os.getenv("EXCHANGE","All"))
     size=int(os.getenv("BATCH_SIZE","50")); offset=int(os.getenv("OFFSET","0"))
     if not 1<=size<=200 or offset<0: raise ValueError("Invalid batch")
@@ -200,6 +201,7 @@ def main():
     fingerprint=batch_fingerprint(batch,provider+":"+mode)
     checkpoint=Path(os.getenv("US_CHECKPOINT_PATH",".us-checkpoint.json"))
     collection_id=os.environ.get('COLLECTION_ID')
+    print("US_STAGE=checkpoint-read",flush=True)
     if collection_id:
         completed,failed=direct_checkpoint(collection_id,fingerprint) if direct else remote_checkpoint(session,endpoint('US_OUTPUT_URL'),collection_id,fingerprint)
     else:
@@ -208,9 +210,12 @@ def main():
     if not completed<=allowed or not failed<=allowed or completed&failed: raise ValueError("Invalid checkpoint")
     pending=[]
     agent=os.getenv("SEC_USER_AGENT")
+    print("US_STAGE=sec-contact-validation",flush=True)
     edgar=Edgar(agent) if agent else None
+    print("US_STAGE=collection",flush=True)
     def flush():
         if not pending: return
+        print("US_STAGE=publication",flush=True)
         if direct: direct_publish(pending)
         else: publish(session,endpoint("US_OUTPUT_URL"),pending)
         for item in pending:
@@ -218,6 +223,7 @@ def main():
             if item["result"]["status"]=="ok":
                 completed.add(k); failed.discard(k)
             else: failed.add(k)
+        print("US_STAGE=checkpoint-write",flush=True)
         if collection_id:
             if direct: direct_checkpoint(collection_id,fingerprint,completed,failed)
             else: remote_checkpoint(session,endpoint('US_OUTPUT_URL'),collection_id,fingerprint,completed,failed)
@@ -251,6 +257,15 @@ def main():
         if len(pending)>=5: flush()
         time.sleep(2)
     flush()
+    print(f"US_RESULT completed={len(completed)} failed={len(failed)} total={len(batch)}",flush=True)
     if failed: raise SystemExit(1)
 
-if __name__=="__main__": main()
+if __name__=="__main__":
+    try:
+        main()
+    except Exception as exc:
+        # Only class names, never exception messages, URLs, credentials or private data.
+        kind=type(exc).__name__
+        if kind not in {"ValueError","RuntimeError","KeyError","FileNotFoundError","PermissionError","HTTPError","JSONDecodeError","TimeoutError","TypeError","OSError"}: kind="OtherError"
+        print("US_ERROR="+kind,flush=True)
+        raise SystemExit(1) from None
