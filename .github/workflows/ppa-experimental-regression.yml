@@ -14,7 +14,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: IgnitedMinds-Team/stockanalysis
-          ref: 26dce0f257e2bfc64458fbec68e6700cc327d5f1
+          ref: b8c706abb39a81004620077316a0a6f5ca14d1fe
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
@@ -27,7 +27,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: IgnitedMinds-Team/stockanalysis
-          ref: 95a24017b63750d2613917bc078a97b7763ee464
+          ref: 9ff7d6cd52ae279a2870dc7d02876dcdcc649392
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           persist-credentials: false
           path: baseline-checkout
@@ -49,7 +49,7 @@ jobs:
         shell: bash
         run: |
           failed=0
-          for test in scripts/test-portfolio-*.mjs scripts/test-ppa-*.mjs; do
+          for test in scripts/test-portfolio-*.mjs scripts/test-ppa-*.mjs research/ppa/*.test.mjs; do
             if node "$test" > /tmp/ppa-test.log 2>&1; then
               echo "PASS $(basename "$test")" | tee -a "$GITHUB_STEP_SUMMARY"
             else
