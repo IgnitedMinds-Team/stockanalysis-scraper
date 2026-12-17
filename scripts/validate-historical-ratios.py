@@ -7,7 +7,7 @@ import base64
 import json
 import os
 import re
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, parse_qs
 from playwright.async_api import async_playwright
 from screener_ratio_parser import parse_ratio_rows
 
@@ -110,6 +110,20 @@ async def main():
                                 break
                     else:
                         print(symbol,"visible PE chart control unavailable",flush=True)
+                    # Inspect the actual chart request parameters and the neighboring chart buttons.
+                    # Only publish allowlisted chart parameter names/values, not arbitrary query strings.
+                    chart_buttons = await page.evaluate(r"""()=>{
+                        const p=Array.from(document.querySelectorAll('button')).find(e=>e.innerText.trim()==='Price'&&e.getClientRects().length);
+                        if(!p)return [];
+                        const allowed=/^(?:[A-Za-z0-9 /&().-]{1,45})$/;
+                        let node=p.parentElement;
+                        for(let i=0;node&&i<3;i++,node=node.parentElement){
+                            const buttons=Array.from(node.querySelectorAll('button')).map(e=>({label:e.innerText.trim(),title:e.getAttribute('title')||'',visible:!!e.getClientRects().length}));
+                            if(buttons.length>=3&&buttons.length<=20)return buttons.filter(x=>allowed.test(x.label)&&/price|earn|ratio|pe|eps|sales|book|value|profit|return|chart|^\d|^max$|^more$/i.test(x.label)).map(x=>({label:x.label,visible:x.visible}));
+                        }
+                        return [];
+                    }""")
+                    print(symbol,"neighboring chart controls",json.dumps(chart_buttons),flush=True)
                     for resp in responses:
                         path = urlsplit(resp.url).path
                         if "chart" not in path.lower(): continue
@@ -119,6 +133,12 @@ async def main():
                         safe_path = re.sub(r"\d+",":id",path)
                         if not re.fullmatch(r"/[A-Za-z0-9_/:.-]{1,120}",safe_path): continue
                         print(symbol,"observed chart path",safe_path,"status",resp.status,flush=True)
+                        params=parse_qs(urlsplit(resp.url).query)
+                        safe_params={}
+                        for key,vals in params.items():
+                            if key in ("q","days","duration","period","metric","type","range") and len(vals)==1 and re.fullmatch(r"(?:[0-9]{1,5}|price|pe|eps|pe-eps|p/e|pb|p/b|ev/ebitda|sales|volume|max|10yr|1yr)",vals[0],re.I):
+                                safe_params[key]=vals[0]
+                        print(symbol,"chart request parameter names",[k for k in params if k in ("q","days","duration","period","metric","type","range")],"recognized parameters",json.dumps(safe_params),flush=True)
                         if not resp.ok: continue
                         try:
                             payload = await resp.json()
