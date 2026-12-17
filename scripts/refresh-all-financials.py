@@ -121,7 +121,12 @@ def fetch_company(company):
             raise ValueError('Financial history response lacks verified reporting basis; deploy compatible history API first')
         if result.get('financial_source_current') is not True:
             raise ValueError('No current financial statement source')
-        if re.sub(r'consolidated/
+        if re.sub(r'consolidated/$','',source_url)!=re.sub(r'consolidated/$','',url):
+            raise ValueError('Financial history source identity changed')
+        if (basis=='consolidated') != source_url.endswith('/consolidated/'):
+            raise ValueError('Financial history source basis mismatch')
+        allowed.update(financial_basis=basis,financial_source_url=source_url,financial_source_current=True)
+        return company,allowed,''
     except urllib.error.HTTPError as exc:
         try:
             failure=json.loads(exc.read().decode('utf-8','replace'))
