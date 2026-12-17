@@ -11,7 +11,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: IgnitedMinds-Team/stockanalysis
-          ref: 4559268e2f5473e36ca9fdd1eecb7cb1f17223e2
+          ref: 20d2ade838c6d0e9525575cd6b0d0ff5c50b4d4a
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           path: candidate
           persist-credentials: false
@@ -39,6 +39,7 @@ jobs:
           tmp=$(mktemp -d)
           trap 'rm -rf "$tmp"' EXIT
           cp candidate/scripts/run-ppa-phase11c-validation.mjs baseline/scripts/
+          cp candidate/lib/portfolio-listing.js baseline/lib/portfolio-listing.js
           status=0
           for version in baseline candidate; do
             if ! (cd "$version" && node scripts/run-ppa-phase11c-validation.mjs "$tmp/$version.json") >"$tmp/$version.log" 2>&1; then
