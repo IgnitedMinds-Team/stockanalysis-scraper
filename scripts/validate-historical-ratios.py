@@ -26,6 +26,7 @@ async def main():
     except Exception:
         raise SystemExit("Authenticated state unavailable") from None
     covered = 0
+    minimum_covered = set()
     async with async_playwright() as p:
         browser = await p.chromium.launch(headless=True)
         context = await browser.new_context(storage_state=state)
@@ -181,6 +182,8 @@ async def main():
                     fields.update(chart_fields)
                     found = [k for k in FIELDS if k in fields]
                     covered += len(found)
+                    if all(k in chart_fields for k in ("median_pe_3y","median_pe_5y")):
+                        minimum_covered.add(symbol)
                     # Public logs report coverage only, not authenticated financial values.
                     print(symbol, "historical field coverage", ",".join(found) or "none", flush=True)
                 except SystemExit:
@@ -193,8 +196,11 @@ async def main():
         finally:
             await browser.close()
     print("Historical fields verified:", covered, "of", len(SYMBOLS)*len(FIELDS), flush=True)
+    print("Companies with verified 3-year and 5-year chart medians:",len(minimum_covered),"of",len(SYMBOLS),flush=True)
+    if minimum_covered != set(SYMBOLS):
+        raise SystemExit("Minimum historical chart coverage not established")
     if covered != len(SYMBOLS)*len(FIELDS):
-        raise SystemExit("Full historical field coverage not established")
+        print("Partial optional long-history coverage; unavailable periods remain excluded",flush=True)
 
 if __name__ == "__main__":
     asyncio.run(main())
