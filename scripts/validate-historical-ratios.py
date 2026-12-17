@@ -51,9 +51,37 @@ async def main():
                         if urlsplit(resp.url).hostname == "www.screener.in" and resp.request.resource_type in ("xhr", "fetch"):
                             responses.append(resp)
                     page.on("response", capture)
+                    # Inspect public chart UI metadata, including select options and accessible controls.
+                    # Never print arbitrary page text, attributes, URLs or account information.
+                    chart_ui = await page.evaluate(r"""()=>{
+                        const match=/^(?:p\s*\/?\s*e|price\s*(?:to|\/|-)\s*earnings|pe\s*[-/]\s*eps|price\s*\/?\s*book|median\s*p\/?e|price|10\s*(?:y|yr|years?)|max)$/i;
+                        const out=[];
+                        for(const e of document.querySelectorAll('button,a,label,option,[role=button],[role=tab],input,select')){
+                            const candidates=[e.innerText,e.textContent,e.getAttribute('aria-label'),e.getAttribute('title'),e.getAttribute('value')];
+                            for(const raw of candidates){
+                                const s=(raw||'').trim();
+                                if(match.test(s))out.push({tag:e.tagName.toLowerCase(),label:s,visible:!!e.getClientRects().length});
+                            }
+                        }
+                        return out.slice(0,40);
+                    }""")
+                    print(symbol,"recognized chart UI",json.dumps(chart_ui),flush=True)
+                    # Dropdown-based chart selectors do not match button-only discovery.
+                    selected = False
+                    selects = page.locator("select")
+                    for i in range(await selects.count()):
+                        item=selects.nth(i)
+                        if not await item.is_visible():continue
+                        options=await item.locator("option").evaluate_all("els=>els.map(e=>({label:e.textContent.trim(),value:e.value}))")
+                        matches=[o for o in options if re.fullmatch(r"(?:P/E|PE|Price to Earnings|PE-EPS|PE / EPS)",o["label"],re.I)]
+                        if len(matches)==1:
+                            await item.select_option(value=matches[0]["value"],timeout=5000)
+                            selected=True
+                            await page.wait_for_timeout(2000)
+                            break
                     controls = page.get_by_text(re.compile(r"^(?:P/E|PE|Price to Earnings)$", re.I), exact=True)
-                    clicked = False
-                    for i in range(await controls.count()):
+                    clicked = selected
+                    for i in range(0 if selected else await controls.count()):
                         item = controls.nth(i)
                         if await item.is_visible():
                             tag = await item.evaluate("e=>!!e.closest('button,a,[role=button],label')")
