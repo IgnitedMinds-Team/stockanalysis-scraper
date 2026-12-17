@@ -73,3 +73,21 @@ class TestPublication(unittest.TestCase):
         self.assertEqual(session.post.call_args.kwargs["json"]["completed"],["NASDAQ|TEST"])
         with self.assertRaises(ValueError):
             remote_checkpoint(session,"https://example.invalid","resume-test","b"*64)
+
+    def test_direct_publication_acknowledgement(self):
+        from unittest.mock import patch
+        from collect import direct_publish
+        records=[{"identity":{"ticker":"TEST"}}]
+        with patch("collect.direct_storage",return_value={"accepted":True,"count":1}) as bridge:
+            direct_publish(records)
+            bridge.assert_called_once_with({"records":records})
+        with patch("collect.direct_storage",return_value={"accepted":True,"count":0}):
+            with self.assertRaises(RuntimeError): direct_publish(records)
+    def test_direct_checkpoint(self):
+        from unittest.mock import patch
+        from collect import direct_checkpoint
+        fp="a"*64
+        with patch("collect.direct_storage",return_value={"checkpoint":{"fingerprint":fp,"completed":["NASDAQ|TEST"],"failed":[]}}) as bridge:
+            self.assertEqual(direct_checkpoint("resume",fp),({"NASDAQ|TEST"},set()))
+            direct_checkpoint("resume",fp,{"NASDAQ|TEST"},set())
+            self.assertEqual(bridge.call_args.args[0]["action"],"checkpoint_write")
