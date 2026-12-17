@@ -66,6 +66,16 @@ async def main():
                         return out.slice(0,40);
                     }""")
                     print(symbol,"recognized chart UI",json.dumps(chart_ui),flush=True)
+                    # The live diagnostic identified a visible Price button. Inspect the menu it opens.
+                    price_buttons = page.get_by_role("button", name="Price", exact=True)
+                    if await price_buttons.count()==1 and await price_buttons.first.is_visible():
+                        await price_buttons.first.click(timeout=5000)
+                        await page.wait_for_timeout(600)
+                        menu = await page.evaluate(r"""()=>{
+                            const allowed=/^(?:price|p\s*\/?\s*e|pe\s*[-/]\s*eps|price\s*(?:to|\/|-)\s*earnings(?:\s+ratio)?|price\s*\/?\s*book|median\s*p\/?e|market\s*cap|sales|eps|10\s*(?:y|yr|years?)|max)$/i;
+                            return [...new Set(Array.from(document.querySelectorAll('button,a,label,option,[role=menuitem],[role=option],[role=tab],li')).filter(e=>e.getClientRects().length).map(e=>(e.innerText||e.textContent||'').trim()).filter(t=>allowed.test(t)))].slice(0,40);
+                        }""")
+                        print(symbol,"visible chart menu labels",json.dumps(menu),flush=True)
                     # Dropdown-based chart selectors do not match button-only discovery.
                     selected = False
                     selects = page.locator("select")
@@ -79,19 +89,19 @@ async def main():
                             selected=True
                             await page.wait_for_timeout(2000)
                             break
-                    controls = page.get_by_text(re.compile(r"^(?:P/E|PE|Price to Earnings)$", re.I), exact=True)
+                    controls = page.get_by_text(re.compile(r"^(?:P\s*/?\s*E|Price\s*(?:to|/|-)\s*Earnings(?:\s+Ratio)?|PE\s*[-/]\s*EPS)$", re.I), exact=True)
                     clicked = selected
                     for i in range(0 if selected else await controls.count()):
                         item = controls.nth(i)
                         if await item.is_visible():
-                            tag = await item.evaluate("e=>!!e.closest('button,a,[role=button],label')")
+                            tag = await item.evaluate("e=>!!e.closest('button,a,[role=button],[role=menuitem],[role=option],[role=tab],label')")
                             if tag:
                                 await item.click(timeout=5000)
                                 clicked = True
                                 break
                     if clicked:
                         await page.wait_for_timeout(2000)
-                        period = page.get_by_text(re.compile(r"^(?:10Y|10 Y|10 Years|Max)$",re.I),exact=True)
+                        period = page.get_by_text(re.compile(r"^(?:10\s*(?:Y|Yr|Years?)|Max)$",re.I),exact=True)
                         for i in range(await period.count()):
                             item=period.nth(i)
                             if await item.is_visible() and await item.evaluate("e=>!!e.closest('button,a,[role=button],label')"):
