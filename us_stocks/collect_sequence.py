@@ -4,6 +4,13 @@ import re
 from pathlib import Path
 from collect import universe, main
 
+def integer_input(value):
+    # GitHub Actions sometimes serializes integer numeric inputs as 200.0.
+    # Accept only whole non-negative decimal values, never truncate fractions.
+    if not isinstance(value,str) or not re.fullmatch(r"[0-9]+(?:\.0+)?",value):
+        raise ValueError("Invalid whole-number collection input")
+    return int(value.split(".",1)[0])
+
 def plan(total, offset, size, count, collection_id):
     if not 1<=size<=200 or not 1<=count<=5 or not 0<=offset<total:
         raise ValueError("Invalid collection sequence")
@@ -21,8 +28,13 @@ def plan(total, offset, size, count, collection_id):
 def run():
     # The workbook remains private and is fixed for the duration of this job.
     rows=universe(Path(os.environ["US_UNIVERSE_PATH"]).read_bytes(),os.getenv("EXCHANGE","All"))
-    size=int(os.environ["BATCH_SIZE"])
-    items=plan(len(rows),int(os.environ["OFFSET"]),size,int(os.getenv("BATCH_COUNT","1")),os.environ["COLLECTION_ID"])
+    size=integer_input(os.environ["BATCH_SIZE"])
+    offset=integer_input(os.environ["OFFSET"])
+    count=integer_input(os.getenv("BATCH_COUNT","1"))
+    items=plan(len(rows),offset,size,count,os.environ["COLLECTION_ID"])
+    # The single-batch collector expects canonical integer strings.
+    os.environ["BATCH_SIZE"]=str(size)
+    os.environ["BATCH_COUNT"]=str(count)
     print(f"US_SEQUENCE total={len(rows)} batches={len(items)}",flush=True)
     for start,cid in items:
         os.environ["OFFSET"]=str(start)
