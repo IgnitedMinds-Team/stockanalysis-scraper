@@ -83,7 +83,7 @@ def extract_screener_ratios(url):
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 def fetch_company(company):
-    if NIGHTLY and company.get('history_refreshed_at'):
+    if NIGHTLY and company.get('history_refreshed_at') and company.get('financial_source_current') is True and company.get('financial_basis')=='standalone':
         try:
             age=datetime.datetime.now(datetime.timezone.utc)-datetime.datetime.fromisoformat(company['history_refreshed_at'])
             if age.total_seconds()<HISTORY_TTL_HOURS*3600:return company,{},'cached'
@@ -115,6 +115,109 @@ def fetch_company(company):
         if not allowed:raise ValueError('No recognized nonempty metrics')
         if company.get('theme') in ('Electronics','Manufacturing PLI') and not all(isinstance(allowed.get(k),list) and len(allowed[k])>=1 for k in ('sales_history','profit_history','opm_history','eps_history')):
             raise ValueError('Financial source returned ratios but no usable annual history; not counted as a successful history refresh')
+        source_url=result.get('source_url')
+        basis=result.get('financial_basis')
+        if basis not in ('standalone','consolidated') or not isinstance(source_url,str) or not re.fullmatch(r'https://www\.screener\.in/company/(?:id/[0-9]+|[A-Za-z0-9&%-]+)/(?:consolidated/)?',source_url):
+            raise ValueError('Financial history response lacks verified reporting basis; deploy compatible history API first')
+        if result.get('financial_source_current') is not True:
+            raise ValueError('No current financial statement source')
+        if re.sub(r'consolidated/
+    except urllib.error.HTTPError as exc:
+        try:
+            failure=json.loads(exc.read().decode('utf-8','replace'))
+            detail=failure.get('detail') or failure.get('upstream_status') or failure.get('message') or ''
+        except Exception:
+            detail=''
+        return company,{},('HTTP '+str(exc.code)+' '+str(detail))[:180]
+    except Exception as exc:
+        return company,{},str(exc)[:180]
+
+print('SAFE_PROGRESS',0,len(selected),0,0,0,0,0,flush=True)
+with ThreadPoolExecutor(max_workers=max(1,min(4,int(os.getenv('HISTORY_WORKERS','3'))))) as pool:
+    futures={pool.submit(fetch_company,c):c for c in selected}
+    for index,future in enumerate(as_completed(futures),1):
+        company,allowed,error=future.result()
+        if error=='cached':cached.append(company['company'])
+        elif error:errors.append({'company':company['company'],'reason':error})
+        else:
+            allowed['history_refreshed_at']=datetime.datetime.now(datetime.timezone.utc).isoformat()
+            other=fallback_by_key.get((company['company'],company['theme']))
+            for target in (company,other):
+                if target is None:continue
+                if target.get('financial_basis')!=allowed['financial_basis'] or target.get('financial_source_url')!=allowed['financial_source_url']:
+                    # Clear legacy financial fields on a basis change rather than mix old and new statements.
+                    for key in list(target):
+                        if key in {'sales','net_profit','eps','pe','roe','roce','opm','financing_margin','margin_basis','quarterly_sales','quarterly_net_profit','quarterly_opm','quarterly_financing_margin','sales_history','profit_history','eps_history','opm_history','financing_margin_history','roce_history','roe_history','roe_history_basis','quarterly_sales_history','quarterly_profit_history','industry_pe','debt_equity','peg','peg_reported_by_screener','premium_ratios_imported_at','premium_ratios_source','premium_financial_source_url'} or key.startswith('peg_') or key.endswith('_proof'):
+                            target.pop(key,None)
+                target.update(allowed)
+            updated.append(company['company'])
+        progress(index,company['company'],'failed' if error and error!='cached' else 'updated')
+        reason=('rate_limited' if '429' in error else 'access_denied' if '403' in error else 'timeout' if 'timeout' in error.lower() else 'extraction_failed' if error and error!='cached' else '')
+        print('PRIVATE_PROGRESS '+json.dumps({'company':company['company'],'status':'cached' if error=='cached' else 'failed' if error else 'success','metrics':sorted(allowed),'reason':reason},ensure_ascii=False),flush=True)
+        print('SAFE_PROGRESS',index,len(selected),len(updated),0,len(errors),len(cached),0,flush=True)
+        print('History',index,'/',len(selected),company['company'],flush=True)
+if errors:
+    from collections import Counter
+    kinds=Counter(item['reason'] for item in errors)
+    print('Financial history error summary:',json.dumps(kinds.most_common(8),ensure_ascii=False),flush=True)
+if not updated and not cached and not RETRY_COMPANIES:
+    raise SystemExit("No valid company refreshes; previous published data kept unchanged. See error summary above.")
+if RETRY_COMPANIES and not updated and not cached:
+    print('All retried history requests failed; saving error report so Premium extraction can still succeed.',flush=True)
+# Write only after at least one valid update; failed entries preserve the previous financials.
+DATA.write_text(json.dumps(records,ensure_ascii=False,separators=(",",":")),encoding="utf-8")
+FALLBACK.write_text(json.dumps(fallback,ensure_ascii=False,separators=(",",":")),encoding="utf-8")
+REPORT.parent.mkdir(exist_ok=True)
+REPORT.write_text(json.dumps({"last_attempt_utc":datetime.datetime.now(datetime.timezone.utc).isoformat(),"total":len(selected),"updated":len(updated),"cached":len(cached),"failed":len(errors),"failures":errors,"direct_screener_ratios_imported":direct_counts,"direct_screener_ratios_unavailable":unavailable_ratios},indent=2)+"\n",encoding="utf-8")
+print(f"Refreshed {len(updated)}/{len(records)} companies; {len(errors)} unsuccessful.")
+,'',source_url)!=re.sub(r'consolidated/
+    except urllib.error.HTTPError as exc:
+        try:
+            failure=json.loads(exc.read().decode('utf-8','replace'))
+            detail=failure.get('detail') or failure.get('upstream_status') or failure.get('message') or ''
+        except Exception:
+            detail=''
+        return company,{},('HTTP '+str(exc.code)+' '+str(detail))[:180]
+    except Exception as exc:
+        return company,{},str(exc)[:180]
+
+print('SAFE_PROGRESS',0,len(selected),0,0,0,0,0,flush=True)
+with ThreadPoolExecutor(max_workers=max(1,min(4,int(os.getenv('HISTORY_WORKERS','3'))))) as pool:
+    futures={pool.submit(fetch_company,c):c for c in selected}
+    for index,future in enumerate(as_completed(futures),1):
+        company,allowed,error=future.result()
+        if error=='cached':cached.append(company['company'])
+        elif error:errors.append({'company':company['company'],'reason':error})
+        else:
+            allowed['history_refreshed_at']=datetime.datetime.now(datetime.timezone.utc).isoformat()
+            company.update(allowed)
+            other=fallback_by_key.get((company['company'],company['theme']))
+            if other is not None:other.update(allowed)
+            updated.append(company['company'])
+        progress(index,company['company'],'failed' if error and error!='cached' else 'updated')
+        reason=('rate_limited' if '429' in error else 'access_denied' if '403' in error else 'timeout' if 'timeout' in error.lower() else 'extraction_failed' if error and error!='cached' else '')
+        print('PRIVATE_PROGRESS '+json.dumps({'company':company['company'],'status':'cached' if error=='cached' else 'failed' if error else 'success','metrics':sorted(allowed),'reason':reason},ensure_ascii=False),flush=True)
+        print('SAFE_PROGRESS',index,len(selected),len(updated),0,len(errors),len(cached),0,flush=True)
+        print('History',index,'/',len(selected),company['company'],flush=True)
+if errors:
+    from collections import Counter
+    kinds=Counter(item['reason'] for item in errors)
+    print('Financial history error summary:',json.dumps(kinds.most_common(8),ensure_ascii=False),flush=True)
+if not updated and not cached and not RETRY_COMPANIES:
+    raise SystemExit("No valid company refreshes; previous published data kept unchanged. See error summary above.")
+if RETRY_COMPANIES and not updated and not cached:
+    print('All retried history requests failed; saving error report so Premium extraction can still succeed.',flush=True)
+# Write only after at least one valid update; failed entries preserve the previous financials.
+DATA.write_text(json.dumps(records,ensure_ascii=False,separators=(",",":")),encoding="utf-8")
+FALLBACK.write_text(json.dumps(fallback,ensure_ascii=False,separators=(",",":")),encoding="utf-8")
+REPORT.parent.mkdir(exist_ok=True)
+REPORT.write_text(json.dumps({"last_attempt_utc":datetime.datetime.now(datetime.timezone.utc).isoformat(),"total":len(selected),"updated":len(updated),"cached":len(cached),"failed":len(errors),"failures":errors,"direct_screener_ratios_imported":direct_counts,"direct_screener_ratios_unavailable":unavailable_ratios},indent=2)+"\n",encoding="utf-8")
+print(f"Refreshed {len(updated)}/{len(records)} companies; {len(errors)} unsuccessful.")
+,'',url):
+            raise ValueError('Financial history source identity changed')
+        if (basis=='consolidated') != source_url.endswith('/consolidated/'):
+            raise ValueError('Financial history source basis mismatch')
+        allowed.update(financial_basis=basis,financial_source_url=source_url,financial_source_current=True)
         return company,allowed,''
     except urllib.error.HTTPError as exc:
         try:
