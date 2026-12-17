@@ -45,27 +45,58 @@ async def main():
                     await page.locator("#top-ratios li").first.wait_for(timeout=10000)
                     rows = await page.locator("#top-ratios li").evaluate_all("""items=>items.map(li=>({label:li.querySelector('.name')?.textContent?.trim()||'',value:li.querySelector('.number')?.textContent?.trim()||''}))""")
                     fields, _ = parse_ratio_rows(rows)
-                    # Inspect the chart endpoint using the page's actual company ID, not the peer warehouse ID.
-                    ids = await page.locator("[data-company-id]").evaluate_all("els=>[...new Set(els.map(e=>e.getAttribute('data-company-id')))]")
-                    ids = [x for x in ids if x and re.fullmatch(r"[0-9]+",x)]
-                    if len(ids) == 1:
-                        endpoint = f"https://www.screener.in/api/company/{ids[0]}/chart/"
-                        chart = await context.request.get(endpoint, params={"q":"PE-EPS","days":"3652"}, headers={"Referer":page.url,"X-Requested-With":"XMLHttpRequest"}, timeout=20000)
-                        if chart.status in (401,403,429):
-                            raise SystemExit("Chart provider access restricted; validation stopped")
-                        if chart.ok and urlsplit(chart.url).hostname == "www.screener.in":
-                            payload = await chart.json()
-                            datasets = payload.get("datasets", []) if isinstance(payload,dict) else []
-                            # Output only schema and observation counts, never financial values.
-                            for ds in datasets:
-                                metric = str(ds.get("metric",""))
-                                label = str(ds.get("label",""))
-                                if re.fullmatch(r"[A-Za-z0-9 /_-]{1,60}",metric) and re.fullmatch(r"[A-Za-z0-9 /_.:-]{1,80}",label):
-                                    print(symbol,"chart dataset",metric,label,"observations",len(ds.get("values",[])),flush=True)
-                        else:
-                            print(symbol,"chart response unavailable",chart.status,flush=True)
+                    # Use the normal visible chart controls; do not guess an endpoint.
+                    responses = []
+                    def capture(resp):
+                        if urlsplit(resp.url).hostname == "www.screener.in" and resp.request.resource_type in ("xhr", "fetch"):
+                            responses.append(resp)
+                    page.on("response", capture)
+                    controls = page.get_by_text(re.compile(r"^(?:P/E|PE|Price to Earnings)$", re.I), exact=True)
+                    clicked = False
+                    for i in range(await controls.count()):
+                        item = controls.nth(i)
+                        if await item.is_visible():
+                            tag = await item.evaluate("e=>!!e.closest('button,a,[role=button],label')")
+                            if tag:
+                                await item.click(timeout=5000)
+                                clicked = True
+                                break
+                    if clicked:
+                        await page.wait_for_timeout(2000)
+                        period = page.get_by_text(re.compile(r"^(?:10Y|10 Y|10 Years|Max)$",re.I),exact=True)
+                        for i in range(await period.count()):
+                            item=period.nth(i)
+                            if await item.is_visible() and await item.evaluate("e=>!!e.closest('button,a,[role=button],label')"):
+                                await item.click(timeout=5000)
+                                await page.wait_for_timeout(2000)
+                                break
                     else:
-                        print(symbol,"unambiguous chart company ID unavailable",flush=True)
+                        print(symbol,"visible PE chart control unavailable",flush=True)
+                    for resp in responses:
+                        path = urlsplit(resp.url).path
+                        if "chart" not in path.lower(): continue
+                        if resp.status in (401,403,429):
+                            raise SystemExit("Chart provider access restricted; validation stopped")
+                        # Report only fixed path shapes and recognized schema keys.
+                        safe_path = re.sub(r"\d+",":id",path)
+                        if not re.fullmatch(r"/[A-Za-z0-9_/:.-]{1,120}",safe_path): continue
+                        print(symbol,"observed chart path",safe_path,"status",resp.status,flush=True)
+                        if not resp.ok: continue
+                        try:
+                            payload = await resp.json()
+                        except Exception:
+                            continue
+                        if isinstance(payload,dict):
+                            datasets=payload.get("datasets",[])
+                            print(symbol,"chart dataset count",len(datasets) if isinstance(datasets,list) else 0,flush=True)
+                            if isinstance(datasets,list):
+                                for ds in datasets:
+                                    if not isinstance(ds,dict):continue
+                                    metric=str(ds.get("metric",""))
+                                    label=str(ds.get("label",""))
+                                    if re.fullmatch(r"[A-Za-z0-9 /_-]{0,60}",metric) and re.fullmatch(r"[A-Za-z0-9 /_.:-]{0,80}",label):
+                                        print(symbol,"chart dataset",metric,label,"observations",len(ds.get("values",[])),flush=True)
+                    page.remove_listener("response",capture)
                     found = [k for k in FIELDS if k in fields]
                     covered += len(found)
                     # Public logs report coverage only, not authenticated financial values.
