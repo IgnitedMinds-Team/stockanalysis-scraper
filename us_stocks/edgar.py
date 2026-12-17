@@ -42,7 +42,7 @@ class Edgar:
             raise ValueError("SEC identity mismatch")
         if row["ticker"].upper().replace("-",".") not in {str(t).upper().replace("-",".") for t in sub.get("tickers",[])}:
             raise ValueError("SEC ticker mismatch")
-        return {"status":"ok","cik":cik,"source":facts_url,"submissions_source":sub_url,
+        return {"status":"ok","cik":cik,"ticker":row["ticker"],"exchange":row["exchange"],"source":facts_url,"submissions_source":sub_url,
                 "annual":annual_facts(facts),"filings":recent_filings(sub,cik)}
 
 TAGS={
