@@ -1,4 +1,4 @@
-import os, io, time, json, math, hashlib
+import os, io, time, json, math, hashlib, subprocess
 from pathlib import Path
 from datetime import datetime, timezone
 from urllib.parse import urlparse
@@ -147,14 +147,47 @@ def remote_checkpoint(session,url,collection_id,fingerprint,completed=None,faile
             if attempt==3: raise
         time.sleep(5*2**attempt)
 
+def direct_storage(body):
+    bridge=Path(os.environ["US_COLLECTOR_BRIDGE"]).resolve(strict=True)
+    raw=json.dumps(body,ensure_ascii=True,separators=(",",":"),allow_nan=False).encode()
+    for attempt in range(4):
+        try:
+            result=subprocess.run(["node",str(bridge)],input=raw,capture_output=True,timeout=240,check=True)
+            return json.loads(result.stdout)
+        except (subprocess.CalledProcessError,subprocess.TimeoutExpired):
+            if attempt==3: raise RuntimeError("Private GitHub storage operation failed") from None
+            time.sleep(5*2**attempt)
+
+def direct_publish(records):
+    body={"records":records}
+    if len(json.dumps(body,ensure_ascii=True,separators=(",",":")).encode())>2800000:
+        if len(records)==1: raise ValueError("Individual record exceeds publication limit")
+        mid=len(records)//2
+        direct_publish(records[:mid]);direct_publish(records[mid:]);return
+    ack=direct_storage(body)
+    if ack.get("accepted") is not True or ack.get("count")!=len(records):
+        raise RuntimeError("Invalid publication acknowledgement")
+
+def direct_checkpoint(collection_id,fingerprint,completed=None,failed=None):
+    body={"action":"checkpoint_read" if completed is None else "checkpoint_write","collection_id":collection_id,"fingerprint":fingerprint}
+    if completed is not None: body.update(completed=sorted(completed),failed=sorted(failed))
+    data=direct_storage(body)["checkpoint"]
+    if data["fingerprint"]!=fingerprint: raise ValueError("Checkpoint fingerprint mismatch")
+    return set(data["completed"]),set(data["failed"])
+
 def main():
     if os.getenv("US_YAHOO_AUTHORIZED") != "true":
         raise RuntimeError("Enable authorized Yahoo data use before collection")
+    direct=bool(os.getenv("US_COLLECTOR_BRIDGE"))
     session=requests.Session()
-    session.headers["Authorization"]="Bearer "+os.environ["US_DATA_TOKEN"]
-    response=session.get(endpoint("US_UNIVERSE_URL"),timeout=60,allow_redirects=False)
-    response.raise_for_status()
-    rows=universe(response.content,os.getenv("EXCHANGE","All"))
+    if direct:
+        raw=Path(os.environ["US_UNIVERSE_PATH"]).read_bytes()
+    else:
+        session.headers["Authorization"]="Bearer "+os.environ["US_DATA_TOKEN"]
+        response=session.get(endpoint("US_UNIVERSE_URL"),timeout=60,allow_redirects=False)
+        response.raise_for_status()
+        raw=response.content
+    rows=universe(raw,os.getenv("EXCHANGE","All"))
     size=int(os.getenv("BATCH_SIZE","50")); offset=int(os.getenv("OFFSET","0"))
     if not 1<=size<=200 or offset<0: raise ValueError("Invalid batch")
     batch=rows[offset:offset+size]
@@ -164,7 +197,7 @@ def main():
     checkpoint=Path(os.getenv("US_CHECKPOINT_PATH",".us-checkpoint.json"))
     collection_id=os.environ.get('COLLECTION_ID')
     if collection_id:
-        completed,failed=remote_checkpoint(session,endpoint('US_OUTPUT_URL'),collection_id,fingerprint)
+        completed,failed=direct_checkpoint(collection_id,fingerprint) if direct else remote_checkpoint(session,endpoint('US_OUTPUT_URL'),collection_id,fingerprint)
     else:
         completed,failed=load_checkpoint(checkpoint,fingerprint)
     allowed={r["exchange"]+"|"+r["ticker"] for r in batch}
@@ -174,14 +207,16 @@ def main():
     edgar=Edgar(agent) if agent else None
     def flush():
         if not pending: return
-        publish(session,endpoint("US_OUTPUT_URL"),pending)
+        if direct: direct_publish(pending)
+        else: publish(session,endpoint("US_OUTPUT_URL"),pending)
         for item in pending:
             row=item["identity"]; k=row["exchange"]+"|"+row["ticker"]
             if item["result"]["status"]=="ok":
                 completed.add(k); failed.discard(k)
             else: failed.add(k)
         if collection_id:
-            remote_checkpoint(session,endpoint('US_OUTPUT_URL'),collection_id,fingerprint,completed,failed)
+            if direct: direct_checkpoint(collection_id,fingerprint,completed,failed)
+            else: remote_checkpoint(session,endpoint('US_OUTPUT_URL'),collection_id,fingerprint,completed,failed)
         save_checkpoint(checkpoint,fingerprint,completed,failed)
         pending.clear()
         print(f"Published {len(completed)}/{len(batch)} successful; {len(failed)} non-success",flush=True)
