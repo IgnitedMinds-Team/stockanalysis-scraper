@@ -18,7 +18,7 @@ OPTIONAL_LABELS = {
 }
 for years in (3, 5, 7, 10):
     OPTIONAL_LABELS[f"median_pe_{years}y"] = re.compile(
-        rf"^(?:median\s+p\s*/?\s*e\s+{years}\s*(?:years?|yrs?)|{years}\s*(?:years?|yrs?)\s+median\s+p\s*/?\s*e)$", re.I
+        rf"^(?:median\s+p\s*/?\s*e\s+{years}\s*(?:years?|yrs?)|{years}\s*(?:years?|yrs?)\s+median\s+p\s*/?\s*e|historical\s+p\s*/?\s*e\s+{years}\s*(?:years?|yrs?))$", re.I
     )
 AMOUNT = re.compile(r"^\s*(?:₹|INR|Rs\.?)?\s*([-+]?(?:\d+(?:,\d+)*(?:\.\d+)?|\d*\.\d+))\s*(?:Cr\.?|crore)\s*$", re.I)
 NUMBER = re.compile(r"^[-+]?(?:\d+(?:,\d{3})*(?:\.\d+)?|\d*\.\d+)\s*(?:%|x)?$", re.I)
