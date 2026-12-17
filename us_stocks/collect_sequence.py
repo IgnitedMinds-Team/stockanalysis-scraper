@@ -36,11 +36,20 @@ def run():
     os.environ["BATCH_SIZE"]=str(size)
     os.environ["BATCH_COUNT"]=str(count)
     print(f"US_SEQUENCE total={len(rows)} batches={len(items)}",flush=True)
+    failed_batches=[]
     for start,cid in items:
         os.environ["OFFSET"]=str(start)
         os.environ["COLLECTION_ID"]=cid
         print(f"US_BATCH offset={start} size={min(size,len(rows)-start)}",flush=True)
-        main()
+        try:
+            main()
+        except SystemExit as exc:
+            if exc.code != 1: raise
+            failed_batches.append(start)
+            print(f"US_RESULT_BATCH_RETRY offset={start}",flush=True)
+    if failed_batches:
+        print(f"US_ERROR=RuntimeError",flush=True)
+        raise SystemExit(1)
     print(f"US_SEQUENCE_DONE batches={len(items)} next_offset={min(len(rows),items[-1][0]+size)}",flush=True)
 
 if __name__=="__main__":
