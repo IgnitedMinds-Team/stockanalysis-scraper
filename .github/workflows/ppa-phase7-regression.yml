@@ -14,7 +14,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: IgnitedMinds-Team/stockanalysis
-          ref: af83827ed14cbb6183a6ec160c33011e19a45802
+          ref: cb9fab169dc06a7038734f38772f08638ba452ee
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
@@ -25,7 +25,7 @@ jobs:
         shell: bash
         run: |
           failed=0
-          for test in scripts/test-ppa-phase7.mjs scripts/test-ppa-distress.mjs scripts/test-ppa-sector-score.mjs scripts/test-ppa-valuation-verdict.mjs scripts/test-ppa-alternative-valuation.mjs scripts/test-ppa-quality-resilience.mjs scripts/test-ppa-profit-booking-v2.mjs scripts/test-ppa-recovery-retention.mjs scripts/test-ppa-sustained-recovery.mjs scripts/test-ppa-commercial-excel.mjs research/ppa/replay-holding.test.mjs; do
+          for test in scripts/test-ppa-phase7.mjs scripts/test-ppa-distress.mjs scripts/test-ppa-corporate-actions.mjs scripts/test-ppa-sector-score.mjs scripts/test-ppa-valuation-verdict.mjs scripts/test-ppa-alternative-valuation.mjs scripts/test-ppa-quality-resilience.mjs scripts/test-ppa-profit-booking-v2.mjs scripts/test-ppa-recovery-retention.mjs scripts/test-ppa-sustained-recovery.mjs scripts/test-ppa-commercial-excel.mjs research/ppa/replay-holding.test.mjs; do
             if node "$test" > /tmp/phase7.log 2>&1; then
               echo "PASS $(basename "$test")" | tee -a "$GITHUB_STEP_SUMMARY"
             else
