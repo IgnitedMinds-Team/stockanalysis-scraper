@@ -31,9 +31,8 @@ jobs:
     timeout-minutes: 60
     environment: us-private-collection
     env:
-      US_UNIVERSE_URL: ${{ secrets.US_UNIVERSE_URL }}
-      US_OUTPUT_URL: ${{ secrets.US_OUTPUT_URL }}
-      US_DATA_TOKEN: ${{ secrets.US_DATA_TOKEN }}
+      US_COLLECTOR_BRIDGE: ${{ github.workspace }}/private-app/us-stocks/collector-bridge.js
+      US_UNIVERSE_PATH: ${{ github.workspace }}/private-data/us-data/v1/universe.xlsx
       US_YAHOO_AUTHORIZED: ${{ vars.US_YAHOO_AUTHORIZED }}
       SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
       EXCHANGE: ${{ inputs.exchange }}
@@ -48,9 +47,38 @@ jobs:
           persist-credentials: false
       - name: Validate collection ID
         run: '[[ "$COLLECTION_ID" =~ ^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$ ]]'
+      - uses: actions/checkout@v4
+        with:
+          repository: IgnitedMinds-Team/stockanalysis
+          ref: ca02b258aa29816292ef307cec7389199e04773a
+          token: ${{ secrets.US_APP_READ_TOKEN }}
+          persist-credentials: false
+          path: private-app
+      - uses: actions/checkout@v4
+        with:
+          repository: IgnitedMinds-Team/stockanalysis
+          ref: us-stock-data
+          token: ${{ secrets.US_APP_READ_TOKEN }}
+          persist-credentials: false
+          sparse-checkout: us-data/v1/universe.xlsx
+          sparse-checkout-cone-mode: false
+          path: private-data
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
       - run: pip install -r us_stocks/requirements.txt
       - run: python -m unittest discover -s us_stocks -p 'test_*.py'
-      - run: python us_stocks/collect.py
+      - name: Collect and publish privately
+        env:
+          US_GITHUB_DATA_TOKEN: ${{ secrets.US_GITHUB_DATA_TOKEN }}
+        run: |
+          test -n "$US_GITHUB_DATA_TOKEN"
+          test -f "$US_UNIVERSE_PATH"
+          python us_stocks/collect.py > "$RUNNER_TEMP/us-collection.log" 2>&1 || { echo "::error::Private collection failed; inspect securely."; exit 1; }
+          echo "Private collection completed."
+      - name: Remove private files
+        if: always()
+        run: rm -rf private-app private-data "$RUNNER_TEMP/us-collection.log" "$US_CHECKPOINT_PATH"
