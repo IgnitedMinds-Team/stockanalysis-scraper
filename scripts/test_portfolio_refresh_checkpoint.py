@@ -51,9 +51,9 @@ class CheckpointTests(unittest.TestCase):
         import inspect
         source=inspect.getsource(self.module.main)
         self.assertIn("deadline=loop.time()+24*60",source)
-        self.assertIn("max_attempts=2",source)
+        self.assertIn("max_attempts=3",source)
         self.assertIn("attempt<max_attempts",source)
-        self.assertIn("chart_deadline=min(deadline,loop.time()+30)",source)
+        self.assertIn("chart_deadline=min(research_deadline,loop.time()+20)",source)
         self.assertIn("publish_progress,finalized,available,finalized-available,results",source)
 
 if __name__=="__main__":
