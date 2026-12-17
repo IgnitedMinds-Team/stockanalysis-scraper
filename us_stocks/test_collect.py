@@ -27,3 +27,35 @@ class TestUniverse(unittest.TestCase):
         self.assertTrue(nyse[0]["cross_exchange_conflict"])
     def test_nonfinite(self):
         self.assertIsNone(clean(float("nan")))
+
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import Mock
+from collect import publish,batch_fingerprint,load_checkpoint,save_checkpoint
+
+class TestPublication(unittest.TestCase):
+    def test_retry_and_acknowledgement(self):
+        session=Mock()
+        transient=Mock(status_code=502)
+        success=Mock(status_code=200)
+        success.json.return_value={"accepted":True,"count":1}
+        session.post.side_effect=[transient,success]
+        publish(session,"https://example.invalid", [{"identity":{"ticker":"TEST"}}],sleep=lambda _:None)
+        self.assertEqual(session.post.call_count,2)
+        self.assertEqual(session.post.call_args_list[0].kwargs["data"],session.post.call_args_list[1].kwargs["data"])
+    def test_wrong_acknowledgement(self):
+        session=Mock()
+        session.post.return_value.status_code=200
+        session.post.return_value.json.return_value={"accepted":True,"count":0}
+        with self.assertRaises(RuntimeError):
+            publish(session,"https://example.invalid",[{}],sleep=lambda _:None)
+    def test_checkpoint_roundtrip_and_batch_binding(self):
+        rows=[{"exchange":"NASDAQ","ticker":"TEST"}]
+        fingerprint=batch_fingerprint(rows,"full")
+        with TemporaryDirectory() as d:
+            path=Path(d)/"checkpoint.json"
+            self.assertEqual(load_checkpoint(path,fingerprint),(set(),set()))
+            save_checkpoint(path,fingerprint,{"NASDAQ|TEST"},set())
+            self.assertEqual(load_checkpoint(path,fingerprint),({"NASDAQ|TEST"},set()))
+            with self.assertRaises(ValueError):
+                load_checkpoint(path,batch_fingerprint(rows,"validate"))
