@@ -81,11 +81,11 @@ jobs:
           test -n "$SEC_USER_AGENT" || { echo "::error::Missing SEC contact identification"; exit 1; }
           test -f "$US_UNIVERSE_PATH" || { echo "::error::Private universe workbook missing"; exit 1; }
           if ! python us_stocks/collect.py > "$RUNNER_TEMP/us-collection.log" 2>&1; then
-            grep -E '^US_STAGE=(universe-parse|checkpoint-read|sec-contact-validation|collection|publication|checkpoint-write)$|^US_ERROR=(ValueError|RuntimeError|KeyError|FileNotFoundError|PermissionError|HTTPError|JSONDecodeError|TimeoutError|TypeError|OSError|OtherError)$|^US_RESULT completed=[0-9]+ failed=[0-9]+ total=[0-9]+$' "$RUNNER_TEMP/us-collection.log" || true
+            grep -E '^US_STAGE=(universe-parse|checkpoint-read|sec-contact-validation|collection|publication|checkpoint-write)$|^US_ERROR=(ValueError|RuntimeError|KeyError|FileNotFoundError|PermissionError|HTTPError|JSONDecodeError|TimeoutError|TypeError|OSError|OtherError)$|^US_RESULT completed=[0-9]+ failed=[0-9]+ total=[0-9]+$|^US_OUTCOMES identity_review=[0-9]+ incomplete=[0-9]+ errors=[0-9]+$' "$RUNNER_TEMP/us-collection.log" || true
             echo "::error::Private collection failed; see sanitized stages above."
             exit 1
           fi
-          grep -E '^US_RESULT completed=[0-9]+ failed=[0-9]+ total=[0-9]+$' "$RUNNER_TEMP/us-collection.log" || true
+          grep -E '^US_RESULT completed=[0-9]+ failed=[0-9]+ total=[0-9]+$|^US_OUTCOMES identity_review=[0-9]+ incomplete=[0-9]+ errors=[0-9]+$' "$RUNNER_TEMP/us-collection.log" || true
           echo "Private collection completed."
       - name: Remove private files
         if: always()
