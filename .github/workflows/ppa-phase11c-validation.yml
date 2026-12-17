@@ -1,0 +1,63 @@
+name: PPA Phase 11C Cash Conversion Validation
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: IgnitedMinds-Team/stockanalysis
+          ref: 3300622bcd6ad731533b0bf032694ad8de9865b8
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          path: candidate
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: IgnitedMinds-Team/stockanalysis
+          ref: 0bfe00f71bbf20e9a3065ed4bca31e5d4243269c
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          path: baseline
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Install dependencies
+        run: |
+          cd candidate
+          npm install --no-save --package-lock=false exceljs@4.4.0 playwright@1.58.2
+          cd ../baseline
+          npm install --no-save --package-lock=false exceljs@4.4.0 playwright@1.58.2
+      - name: Compare live financial assessments
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          cp candidate/scripts/run-ppa-phase11c-validation.mjs baseline/scripts/
+          status=0
+          for version in baseline candidate; do
+            if ! (cd "$version" && node scripts/run-ppa-phase11c-validation.mjs "$tmp/$version.json") >"$tmp/$version.log" 2>&1; then
+              echo "$version validation incomplete or failed"
+              status=1
+            fi
+          done
+          python3 - "$tmp" <<'PY'
+          import json,sys
+          from pathlib import Path
+          p=Path(sys.argv[1])
+          if not all((p/(v+".json")).exists() for v in ("baseline","candidate")):
+              raise SystemExit("Both reports required")
+          a,b=[json.loads((p/(v+".json")).read_text()) for v in ("baseline","candidate")]
+          old={r["ticker"]:r for r in a["rows"]}
+          for r in b["rows"]:
+              prev=old.get(r["ticker"],{})
+              print(json.dumps({"ticker":r["ticker"],"baselineQuality":prev.get("quality"),"candidateQuality":r.get("quality"),"baselineAction":prev.get("action"),"candidateAction":r.get("action"),"coverage":r.get("coverage"),"conversion":(r.get("cashEvidence") or {}).get("conversion")}))
+          if not a["complete"] or not b["complete"]:
+              raise SystemExit("Incomplete financial evidence")
+          PY
+          exit "$status"
