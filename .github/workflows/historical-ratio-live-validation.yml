@@ -2,13 +2,13 @@ name: Historical ratio live validation
 on:
   workflow_dispatch:
   push:
-    branches: [main, fix/historical-chart-validation]
-    paths: ['.github/workflows/historical-ratio-live-validation.yml', 'scripts/validate-historical-ratios.py', 'scripts/historical_chart.py', 'scripts/historical_pe.py', 'scripts/refresh-portfolio-financials.py', 'scripts/test_historical_pe.py']
+    branches: [main, fix/historical-chart-validation, fix/ppa-bounded-refresh-progress]
+    paths: ['.github/workflows/historical-ratio-live-validation.yml', 'scripts/validate-historical-ratios.py', 'scripts/historical_chart.py', 'scripts/historical_pe.py', 'scripts/refresh-portfolio-financials.py', 'scripts/test_historical_pe.py', 'scripts/test_portfolio_refresh_checkpoint.py']
 permissions:
   contents: read
 jobs:
   validate:
-    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/fix/historical-chart-validation'
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/fix/historical-chart-validation' || github.ref == 'refs/heads/fix/ppa-bounded-refresh-progress'
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
@@ -22,6 +22,8 @@ jobs:
         run: python -m unittest discover -s scripts -p test_historical_pe.py -v
       - run: python -m py_compile scripts/historical_chart.py scripts/refresh-portfolio-financials.py
       - run: pip install playwright && python -m playwright install --with-deps chromium
+      - name: Verify portfolio checkpoint and bounded refresh policy
+        run: python -m unittest discover -s scripts -p test_portfolio_refresh_checkpoint.py -v
       - name: Validate public company ratios in authenticated session
         env:
           SCREENER_PLAYWRIGHT_STATE_B64: ${{ secrets.SCREENER_PLAYWRIGHT_STATE_B64 }}
