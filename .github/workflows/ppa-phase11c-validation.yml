@@ -56,7 +56,7 @@ jobs:
           old={r["ticker"]:r for r in a["rows"]}
           for r in b["rows"]:
               prev=old.get(r["ticker"],{})
-              print(json.dumps({"ticker":r["ticker"],"baselineQuality":prev.get("quality"),"candidateQuality":r.get("quality"),"baselineAction":prev.get("action"),"candidateAction":r.get("action"),"coverage":r.get("coverage"),"conversion":(r.get("cashEvidence") or {}).get("conversion")}))
+              print(json.dumps({"ticker":r["ticker"],"baselineQuality":prev.get("quality"),"candidateQuality":r.get("quality"),"baselineAction":prev.get("action"),"candidateAction":r.get("action"),"coverage":r.get("coverage"),"missing":r.get("missing"),"annualCashEvidence":(r.get("cashEvidence") or {}).get("annualCashEvidence"),"workingCapitalExplains":(r.get("cashEvidence") or {}).get("workingCapitalExplains"),"collectionRisk":(r.get("cashEvidence") or {}).get("collectionRisk"),"interestCoverage":(r.get("cashEvidence") or {}).get("interestCoverage"),"conversion":(r.get("cashEvidence") or {}).get("conversion")}))
           if not a["complete"] or not b["complete"]:
               raise SystemExit("Incomplete financial evidence")
           PY
