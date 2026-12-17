@@ -152,6 +152,20 @@ async def main():
                                 for ds in datasets:
                                     if not isinstance(ds,dict):continue
                                     print(symbol,"dataset known keys",[k for k in ("metric","label","values","dates","data") if k in ds],flush=True)
+                                    if ds.get("metric")=="Price to Earning" and ds.get("label")=="PE":
+                                        values=ds.get("values",[])
+                                        # Inspect types and date representation without exposing financial values.
+                                        if isinstance(values,list) and values:
+                                            sample=values[0]
+                                            shape={"type":type(sample).__name__}
+                                            if isinstance(sample,(list,tuple)):
+                                                shape["length"]=len(sample)
+                                                shape["types"]=[type(v).__name__ for v in sample]
+                                                shape["iso_date_positions"]=[i for i,v in enumerate(sample) if isinstance(v,str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}",v)]
+                                            elif isinstance(sample,dict):
+                                                shape["known_keys"]=[k for k in ("date","value","x","y","timestamp") if k in sample]
+                                                shape["types"]={k:type(sample[k]).__name__ for k in shape["known_keys"]}
+                                            print(symbol,"PE observation schema",json.dumps(shape),flush=True)
                                     metric=str(ds.get("metric",""))
                                     label=str(ds.get("label",""))
                                     if re.fullmatch(r"[A-Za-z0-9 /_-]{0,60}",metric) and re.fullmatch(r"[A-Za-z0-9 /_.:-]{0,80}",label):
