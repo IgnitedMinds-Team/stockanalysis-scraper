@@ -1,5 +1,5 @@
 """SEC public filings supplement. Never infer sentiment from filing metadata."""
-import os, time, re
+import os, time, re, math
 from datetime import date
 import requests
 
@@ -43,42 +43,80 @@ class Edgar:
         if row["ticker"].upper().replace("-",".") not in {str(t).upper().replace("-",".") for t in sub.get("tickers",[])}:
             raise ValueError("SEC ticker mismatch")
         return {"status":"ok","cik":cik,"ticker":row["ticker"],"exchange":row["exchange"],"source":facts_url,"submissions_source":sub_url,
-                "annual":annual_facts(facts),"filings":recent_filings(sub,cik)}
+                "annual":annual_facts(facts),"quarterly":quarterly_facts(facts),"filings":recent_filings(sub,cik)}
 
+# Only consolidated, standard US-GAAP facts in matching units.
 TAGS={
  "Total Revenue":("USD",("RevenueFromContractWithCustomerExcludingAssessedTax","Revenues","SalesRevenueNet")),
  "Net Income":("USD",("NetIncomeLoss",)),
  "Diluted EPS":("USD/shares",("EarningsPerShareDiluted",)),
+ "Basic EPS":("USD/shares",("EarningsPerShareBasic",)),
  "Operating Income":("USD",("OperatingIncomeLoss",)),
+ "Gross Profit":("USD",("GrossProfit",)),
+ "Income Before Tax":("USD",("IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest",)),
+ "Interest Expense":("USD",("InterestExpense",)),
+ "Income Tax Expense":("USD",("IncomeTaxExpenseBenefit",)),
  "Total Assets":("USD",("Assets",)),
+ "Current Assets":("USD",("AssetsCurrent",)),
+ "Total Liabilities":("USD",("Liabilities",)),
  "Current Liabilities":("USD",("LiabilitiesCurrent",)),
- "Stockholders Equity":("USD",("StockholdersEquity",))
+ "Stockholders Equity":("USD",("StockholdersEquity",)),
+ "Cash And Cash Equivalents":("USD",("CashAndCashEquivalentsAtCarryingValue",)),
+ "Long Term Debt Current":("USD",("LongTermDebtCurrent",)),
+ "Long Term Debt Noncurrent":("USD",("LongTermDebtNoncurrent",)),
+ "Short Term Borrowings":("USD",("ShortTermBorrowings",)),
+ "Operating Cash Flow":("USD",("NetCashProvidedByUsedInOperatingActivities",)),
+ "Investing Cash Flow":("USD",("NetCashProvidedByUsedInInvestingActivities",)),
+ "Financing Cash Flow":("USD",("NetCashProvidedByUsedInFinancingActivities",)),
+ "Capital Expenditure":("USD",("PaymentsToAcquirePropertyPlantAndEquipment",)),
+ "Diluted Weighted Average Shares":("shares",("WeightedAverageNumberOfDilutedSharesOutstanding",))
 }
-def annual_facts(body):
+INSTANT={"Total Assets","Current Assets","Total Liabilities","Current Liabilities","Stockholders Equity","Cash And Cash Equivalents","Long Term Debt Current","Long Term Debt Noncurrent","Short Term Borrowings"}
+def period_facts(body,quarterly=False):
     taxonomy=body.get("facts",{}).get("us-gaap",{})
     out={}
+    forms=("10-Q","10-Q/A","10-K","10-K/A","20-F","20-F/A") if quarterly else ("10-K","10-K/A","20-F","20-F/A")
     for label,(unit,tags) in TAGS.items():
         by_end={}
         for tag in tags:
             for x in taxonomy.get(tag,{}).get("units",{}).get(unit,[]):
-                if x.get("form") not in ("10-K","10-K/A","20-F","20-F/A") or x.get("fp")!="FY":
+                if x.get("form") not in forms:
                     continue
                 try:
                     end=date.fromisoformat(x["end"]); filed=date.fromisoformat(x["filed"])
                     if filed<end or filed>date.today(): continue
-                    if label in ("Total Assets","Current Liabilities","Stockholders Equity"):
+                    if label in INSTANT:
                         if x.get("start"): continue
-                    elif not 300<=(end-date.fromisoformat(x["start"])).days<=430: continue
-                    if not isinstance(x["val"],(int,float)) or not re.fullmatch(r"\d{10}-\d{2}-\d{6}",x["accn"]): continue
-                except (KeyError,ValueError,TypeError):
+                        if quarterly and x.get("fp") not in ("Q1","Q2","Q3","FY"): continue
+                        if not quarterly and x.get("fp")!="FY": continue
+                        # Annual filings may contain comparative quarter-end balances.
+                        # Require a full-year fiscal-period marker for annual observations.
+                        if not quarterly and x.get("frame") and not re.fullmatch(r"CY\d{4}Q4I|CY\d{4}Q[123]I|CY\d{4}I",x["frame"]): continue
+                    else:
+                        start=date.fromisoformat(x["start"])
+                        days=(end-start).days
+                        if quarterly and not 70<=days<=110: continue
+                        if not quarterly and (x.get("fp")!="FY" or not 300<=days<=430): continue
+                    if isinstance(x["val"],bool) or not isinstance(x["val"],(int,float)) or not math.isfinite(x["val"]) or not re.fullmatch(r"\d{10}-\d{2}-\d{6}",x["accn"]): continue
+                except (KeyError,ValueError,TypeError,OverflowError):
                     continue
                 key=end.isoformat()
                 old=by_end.get(key)
                 if old is None or (old["tag"]==tag and x["filed"]>old["filed"]):
-                    by_end[key]={"value":x["val"],"tag":tag,"unit":unit,"filed":x["filed"],"accession":x["accn"]}
-        for end,x in sorted(by_end.items())[-6:]:
+                    by_end[key]={"value":x["val"],"tag":tag,"unit":unit,"filed":x["filed"],"accession":x["accn"],"form":x["form"],"start":x.get("start"),"end":key}
+        for end,x in sorted(by_end.items())[-(12 if quarterly else 6):]:
             out.setdefault(end,{})[label]=x
-    return out
+    # Anchor annual balance-sheet observations to reported full-year income periods.
+    if not quarterly:
+        dates={end for end,row in out.items() if any(k not in INSTANT for k in row)}
+        out={end:row for end,row in out.items() if end in dates}
+    return dict(sorted(out.items()))
+
+def annual_facts(body):
+    return period_facts(body)
+
+def quarterly_facts(body):
+    return period_facts(body,quarterly=True)
 
 def recent_filings(sub,cik):
     recent=sub.get("filings",{}).get("recent",{})
