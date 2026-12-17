@@ -7,6 +7,9 @@ import base64
 import json
 import os
 import re
+from datetime import datetime
+from zoneinfo import ZoneInfo
+from historical_pe import historical_pe_fields
 from urllib.parse import urlsplit, parse_qs
 from playwright.async_api import async_playwright
 from screener_ratio_parser import parse_ratio_rows
@@ -124,6 +127,7 @@ async def main():
                         return [];
                     }""")
                     print(symbol,"neighboring chart controls",json.dumps(chart_buttons),flush=True)
+                    chart_fields = {}
                     for resp in responses:
                         path = urlsplit(resp.url).path
                         if "chart" not in path.lower(): continue
@@ -154,6 +158,9 @@ async def main():
                                     print(symbol,"dataset known keys",[k for k in ("metric","label","values","dates","data") if k in ds],flush=True)
                                     if ds.get("metric")=="Price to Earning" and ds.get("label")=="PE":
                                         values=ds.get("values",[])
+                                        if params.get("days")==["3652"] and isinstance(values,list):
+                                            chart_fields=historical_pe_fields(values,datetime.now(ZoneInfo("Asia/Kolkata")).date())
+                                            print(symbol,"calculated historical periods",json.dumps({k:{"observations":v["observations"],"first_date":v["first_date"],"last_date":v["last_date"]} for k,v in chart_fields.items()}),flush=True)
                                         # Inspect types and date representation without exposing financial values.
                                         if isinstance(values,list) and values:
                                             sample=values[0]
@@ -171,6 +178,7 @@ async def main():
                                     if re.fullmatch(r"[A-Za-z0-9 /_-]{0,60}",metric) and re.fullmatch(r"[A-Za-z0-9 /_.:-]{0,80}",label):
                                         print(symbol,"chart dataset",metric,label,"observations",len(ds.get("values",[])),flush=True)
                     page.remove_listener("response",capture)
+                    fields.update(chart_fields)
                     found = [k for k in FIELDS if k in fields]
                     covered += len(found)
                     # Public logs report coverage only, not authenticated financial values.
