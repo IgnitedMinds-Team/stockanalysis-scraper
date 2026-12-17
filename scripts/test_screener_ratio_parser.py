@@ -76,6 +76,32 @@ class ScreenerRatioParserTests(unittest.TestCase):
         ])
         self.assertNotIn("ev_ebitda", values)
 
+    def test_historical_pe_medians(self):
+        values, _ = parse_ratio_rows([
+            {"label": "Median PE 3 years", "value": "20.5"},
+            {"label": "5 Years Median P/E", "value": "25x"},
+            {"label": "Median PE 7 years", "value": "30"},
+            {"label": "10 Years Median P/E", "value": "35"},
+        ])
+        self.assertEqual([values[f"median_pe_{n}y"]["value"] for n in (3, 5, 7, 10)], [20.5, 25, 30, 35])
+
+    def test_invalid_historical_medians(self):
+        values, _ = parse_ratio_rows([
+            {"label": "Median PE 3 years", "value": "20%"},
+            {"label": "Median PE 5 years", "value": "-25"},
+            {"label": "Median PE 7 years", "value": "0"},
+            {"label": "Median PE 10 years", "value": "35 40"},
+            {"label": "Median PE 2 years", "value": "20"},
+        ])
+        self.assertFalse(any(k.startswith("median_pe_") for k in values))
+
+    def test_duplicate_historical_median(self):
+        values, _ = parse_ratio_rows([
+            {"label": "Median PE 3 years", "value": "20"},
+            {"label": "3 Years Median P/E", "value": "30"},
+        ])
+        self.assertNotIn("median_pe_3y", values)
+
 
 if __name__ == "__main__":
     unittest.main()
