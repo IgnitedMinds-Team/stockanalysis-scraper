@@ -37,7 +37,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: IgnitedMinds-Team/stockanalysis
-          ref: bdf894251b93695ccae80d75dbf5daca3f54c0cf
+          ref: 1d2c923b17dfacbc62a0cd5860a53760925e5e33
           token: ${{ secrets.US_APP_READ_TOKEN }}
           persist-credentials: false
           path: private-app
@@ -54,22 +54,15 @@ jobs:
             echo "::error::Application regression failed; inspect privately."
             exit 1
           fi
-      - name: Run isolated PostgreSQL integration tests
+      - name: Run isolated GitHub storage regression tests
         working-directory: private-app
         shell: bash
         run: |
-          set -e
-          docker run --rm -d --name us-regression-db -e POSTGRES_PASSWORD=synthetic-test-only -e POSTGRES_DB=us_regression postgres:16
-          trap 'docker rm -f us-regression-db >/dev/null 2>&1 || true' EXIT
-          for i in {1..30}; do
-            if docker exec us-regression-db pg_isready -U postgres -d us_regression >/dev/null 2>&1; then break; fi
-            sleep 1
-          done
-          if docker exec -i us-regression-db psql -U postgres -d us_regression -v ON_ERROR_STOP=1 < us-stocks/schema.sql > "$RUNNER_TEMP/us-db.log" 2>&1 &&
-             docker exec -i us-regression-db psql -U postgres -d us_regression -v ON_ERROR_STOP=1 < us-stocks/integration.test.sql >> "$RUNNER_TEMP/us-db.log" 2>&1; then
-            echo "PostgreSQL schema and integration tests passed."
+          if node --test us-stocks/github-store.test.js > "$RUNNER_TEMP/us-storage.log" 2>&1; then
+            echo "GitHub storage regression passed."
           else
-            echo "::error::PostgreSQL integration failed; inspect privately."
+            echo "::error::GitHub storage regression failed."
+            grep -E '^# (tests|pass|fail|cancelled|skipped|todo) [0-9]+$' "$RUNNER_TEMP/us-storage.log" || true
             exit 1
           fi
       - name: Run Excel workbook generation and read-back tests
@@ -103,4 +96,4 @@ jobs:
           fi
       - name: Remove private checkout and test output
         if: always()
-        run: rm -rf private-app "$RUNNER_TEMP/us-regression.log" "$RUNNER_TEMP/us-db.log" "$RUNNER_TEMP/us-excel.log" "$RUNNER_TEMP/us-excel-deps" "$RUNNER_TEMP/us-browser.log" "$RUNNER_TEMP/us-browser-deps"
+        run: rm -rf private-app "$RUNNER_TEMP/us-regression.log" "$RUNNER_TEMP/us-storage.log" "$RUNNER_TEMP/us-excel.log" "$RUNNER_TEMP/us-excel-deps" "$RUNNER_TEMP/us-browser.log" "$RUNNER_TEMP/us-browser-deps"
