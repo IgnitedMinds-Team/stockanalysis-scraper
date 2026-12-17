@@ -17,11 +17,17 @@ async def collect_historical_pe(page):
             responses.append(resp)
     page.on("response",capture)
     try:
-        for name in ("PE Ratio","10Yr"):
+        # Match the previously certified UI sequence, including the initial Price selection.
+        for name in ("Price","PE Ratio","10Yr"):
             control=page.get_by_role("button",name=name,exact=True)
-            if await control.count()!=1 or not await control.first.is_visible():
+            visible=[control.nth(i) for i in range(await control.count()) if await control.nth(i).is_visible()]
+            if not visible:
+                print("Historical chart control unavailable:",name,flush=True)
                 return {}
-            await control.first.click(timeout=5000)
+            if len(visible)!=1:
+                print("Historical chart control ambiguous:",name,flush=True)
+                return {}
+            await visible[0].click(timeout=5000)
             await page.wait_for_timeout(2000)
             if any(r.status in (401,403,429) for r in responses):
                 raise ChartAccessRestricted()
@@ -40,7 +46,8 @@ async def collect_historical_pe(page):
             for ds in datasets:
                 if isinstance(ds,dict) and ds.get("metric")=="Price to Earning" and ds.get("label")=="PE" and isinstance(ds.get("values"),list):
                     candidates.append(ds["values"])
-        if len(candidates)!=1:
+        print("Historical PE chart responses:",len(responses),"matching ten-year datasets:",len(candidates),flush=True)
+        if not candidates or any(c!=candidates[0] for c in candidates[1:]):
             return {}
         return historical_pe_fields(candidates[0],datetime.now(ZoneInfo("Asia/Kolkata")).date())
     finally:
