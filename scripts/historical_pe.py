@@ -3,7 +3,10 @@ from datetime import date, timedelta
 from statistics import median
 import math
 
-def historical_pe_fields(values, as_of):
+def historical_multiple_fields(values, as_of, metric='pe'):
+    labels={'pe':'PE','pb':'P/B','ev_ebitda':'EV/EBITDA','ps':'P/S'}
+    if metric not in labels:
+        return {}
     points = {}
     for row in values:
         if not isinstance(row, (list, tuple)) or len(row) != 2:
@@ -33,5 +36,9 @@ def historical_pe_fields(values, as_of):
         expected = (as_of-start).days/7
         if len(valid) < expected*0.8 or len(valid) < len(window)*0.8:
             continue
-        result[f"median_pe_{years}y"] = {"label":f"Median PE {years} years","value":median(valid),"method":"observed weekly chart sample median","observations":len(valid),"total_observations":len(window),"first_date":window[0][0].isoformat(),"last_date":window[-1][0].isoformat()}
+        result[f"median_{metric}_{years}y"] = {"label":f"Median {labels[metric]} {years} years","value":median(valid),"method":"observed weekly chart sample median","metric":metric,"observations":len(valid),"total_observations":len(window),"first_date":window[0][0].isoformat(),"last_date":window[-1][0].isoformat()}
     return result
+
+
+def historical_pe_fields(values, as_of):
+    return historical_multiple_fields(values, as_of, 'pe')
