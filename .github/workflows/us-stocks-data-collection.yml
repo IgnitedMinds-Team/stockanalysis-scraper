@@ -28,7 +28,7 @@ concurrency:
 jobs:
   collect:
     if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     environment: us-private-collection
     env:
@@ -41,12 +41,12 @@ jobs:
       BATCH_SIZE: ${{ inputs.batch_size }}
       OFFSET: ${{ inputs.offset }}
       COLLECTION_ID: ${{ inputs.collection_id }}
-      US_CHECKPOINT_PATH: ${{ runner.temp }}/us-checkpoint.json
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - name: Validate collection ID
+        shell: bash
         run: '[[ "$COLLECTION_ID" =~ ^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$ ]]'
       - uses: actions/checkout@v4
         with:
@@ -75,12 +75,13 @@ jobs:
       - name: Collect and publish privately
         env:
           US_GITHUB_DATA_TOKEN: ${{ secrets.US_GITHUB_DATA_TOKEN }}
+          US_CHECKPOINT_PATH: ${{ runner.temp }}/us-checkpoint.json
         run: |
-          test -n "$US_GITHUB_DATA_TOKEN"
-          test -n "$SEC_USER_AGENT"
-          test -f "$US_UNIVERSE_PATH"
+          test -n "$US_GITHUB_DATA_TOKEN" || { echo "::error::Missing collection write credential"; exit 1; }
+          test -n "$SEC_USER_AGENT" || { echo "::error::Missing SEC contact identification"; exit 1; }
+          test -f "$US_UNIVERSE_PATH" || { echo "::error::Private universe workbook missing"; exit 1; }
           python us_stocks/collect.py > "$RUNNER_TEMP/us-collection.log" 2>&1 || { echo "::error::Private collection failed; inspect securely."; exit 1; }
           echo "Private collection completed."
       - name: Remove private files
         if: always()
-        run: rm -rf private-app private-data "$RUNNER_TEMP/us-collection.log" "$US_CHECKPOINT_PATH"
+        run: rm -rf private-app private-data "$RUNNER_TEMP/us-collection.log" "$RUNNER_TEMP/us-checkpoint.json"
