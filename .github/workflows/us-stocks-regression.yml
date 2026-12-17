@@ -37,7 +37,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: IgnitedMinds-Team/stockanalysis
-          ref: 42bbb34fdb5fcea74a508fa0f7d46f271ab0b763
+          ref: ca02b258aa29816292ef307cec7389199e04773a
           token: ${{ secrets.US_APP_READ_TOKEN }}
           persist-credentials: false
           path: private-app
@@ -65,6 +65,16 @@ jobs:
             grep -E '^# (tests|pass|fail|cancelled|skipped|todo) [0-9]+$' "$RUNNER_TEMP/us-storage.log" || true
             exit 1
           fi
+      - name: Check direct storage bridge syntax and fail-closed behavior
+        working-directory: private-app
+        shell: bash
+        run: |
+          node --check us-stocks/collector-bridge.js
+          if printf '{"records":[]}' | env -u US_GITHUB_DATA_TOKEN node us-stocks/collector-bridge.js > "$RUNNER_TEMP/us-bridge.log" 2>&1; then
+            echo "::error::Bridge unexpectedly accepted missing credentials."
+            exit 1
+          fi
+          echo "Direct bridge syntax and credential guard passed."
       - name: Run Excel workbook generation and read-back tests
         working-directory: private-app
         shell: bash
@@ -96,4 +106,4 @@ jobs:
           fi
       - name: Remove private checkout and test output
         if: always()
-        run: rm -rf private-app "$RUNNER_TEMP/us-regression.log" "$RUNNER_TEMP/us-storage.log" "$RUNNER_TEMP/us-excel.log" "$RUNNER_TEMP/us-excel-deps" "$RUNNER_TEMP/us-browser.log" "$RUNNER_TEMP/us-browser-deps"
+        run: rm -rf private-app "$RUNNER_TEMP/us-regression.log" "$RUNNER_TEMP/us-storage.log" "$RUNNER_TEMP/us-bridge.log" "$RUNNER_TEMP/us-excel.log" "$RUNNER_TEMP/us-excel-deps" "$RUNNER_TEMP/us-browser.log" "$RUNNER_TEMP/us-browser-deps"
