@@ -47,6 +47,70 @@ class CheckpointTests(unittest.TestCase):
             self.assertEqual(payload["records"],[])
             self.assertEqual(payload["processed"],1)
             self.assertEqual(payload["failed"],1)
+
+    def test_phased_47_company_workload(self):
+        import asyncio
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock
+        m=self.module
+        m.companies=[{"ticker":f"SYN{i:02d}","isin":"","url":f"https://www.screener.in/company/SYN{i:02d}/"} for i in range(47)]
+        visits=[]
+        checkpoints=[]
+        chart_visits=[]
+        counts={}
+        class Locator:
+            first=None
+            def __init__(self,selector):
+                self.selector=selector
+                self.first=self
+            async def count(self):return 0
+            async def wait_for(self,**kwargs):pass
+            async def evaluate_all(self,*args):return [["ROE","20"],["PEG Ratio","1"],["Industry PE","20"],["Debt to equity","0.1"]]
+            async def all_text_contents(self):return []
+        class Page:
+            url=""
+            async def goto(self,url,**kwargs):
+                self.url=url
+                ticker=url.split("/")[4]
+                visits.append(ticker)
+                counts[ticker]=counts.get(ticker,0)+1
+                # Six issuers fail both reporting routes on their first sweep.
+                status=503 if int(ticker[3:])>=41 and counts[ticker]<=2 else 200
+                return SimpleNamespace(status=status,headers={})
+            def locator(self,selector):return Locator(selector)
+            async def evaluate(self,script):
+                if "flatMap(id" in script:
+                    return [{"id":"profit-loss","headers":["","Mar 2025","Mar 2026"],"rows":[["Sales","10","20"],["Net Profit","1","2"],["EPS in Rs","1","2"]]}]
+                if "data-ppa-keypoints-expand" in script:return False
+                return []
+            async def close(self):pass
+        class Context:
+            async def new_page(self):return Page()
+        browser=SimpleNamespace(new_context=AsyncMock(return_value=Context()),close=AsyncMock())
+        playwright=MagicMock()
+        playwright.__aenter__=AsyncMock(return_value=SimpleNamespace(chromium=SimpleNamespace(launch=AsyncMock(return_value=browser))))
+        playwright.__aexit__=AsyncMock(return_value=False)
+        async def pe(page):
+            chart_visits.append((page.url.split("/")[4],len(set(visits))))
+            return {"median_pe_3y":15}
+        def checkpoint(processed,available,failed,records=None,phase="core",research_processed=0):
+            checkpoints.append((processed,available,failed,phase,research_processed))
+        with patch.object(m,"async_playwright",return_value=playwright),patch.object(m,"publish_progress",side_effect=checkpoint),patch.object(m,"financial_source_quality",return_value=(1,1,1,1)),patch.object(m,"collect_historical_pe",side_effect=pe),patch.object(m,"collect_alternative_medians",new=AsyncMock(return_value={})),patch.object(m.asyncio,"sleep",new=AsyncMock()):
+            asyncio.run(m.main())
+        result=json.loads((m.root/"data/portfolio-results"/(self.rid+".json")).read_text())
+        self.assertEqual(len(result["records"]),47)
+        self.assertEqual(result["coverage"]["available"],47)
+        self.assertEqual(result["coverage"]["unavailable"],0)
+        self.assertTrue(all(r["financial_source_current"] for r in result["records"]))
+        self.assertEqual(len(chart_visits),47)
+        self.assertTrue(all(n==47 for _,n in chart_visits))
+        core_visits=visits[:-len(chart_visits)]
+        self.assertEqual(set(core_visits[:41]),{f"SYN{i:02d}" for i in range(41)})
+        self.assertTrue(all(core_visits.count(f"SYN{i:02d}")==1 for i in range(41)))
+        self.assertTrue(all(core_visits.count(f"SYN{i:02d}")==3 for i in range(41,47)))
+        self.assertTrue(any(p[3]=="retry" for p in checkpoints))
+        self.assertEqual(checkpoints[-1][:4],(47,47,0,"publishing"))
+
     def test_bounded_policy_wiring(self):
         import inspect
         source=inspect.getsource(self.module.main)
