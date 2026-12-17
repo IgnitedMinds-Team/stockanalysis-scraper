@@ -175,6 +175,12 @@ def direct_checkpoint(collection_id,fingerprint,completed=None,failed=None):
     if data["fingerprint"]!=fingerprint: raise ValueError("Checkpoint fingerprint mismatch")
     return set(data["completed"]),set(data["failed"])
 
+def classify_outcome(status):
+    if status=="ok": return "completed"
+    if status=="identity_unverified": return "identity_review"
+    if status=="incomplete": return "incomplete"
+    return "failed"
+
 def main():
     provider=os.getenv("US_DATA_PROVIDER","sec")
     if provider not in ("sec","yahoo"): raise ValueError("Unsupported data provider")
@@ -209,6 +215,7 @@ def main():
     allowed={r["exchange"]+"|"+r["ticker"] for r in batch}
     if not completed<=allowed or not failed<=allowed or completed&failed: raise ValueError("Invalid checkpoint")
     pending=[]
+    outcomes={}
     agent=os.getenv("SEC_USER_AGENT")
     print("US_STAGE=sec-contact-validation",flush=True)
     edgar=Edgar(agent) if agent else None
@@ -220,7 +227,8 @@ def main():
         else: publish(session,endpoint("US_OUTPUT_URL"),pending)
         for item in pending:
             row=item["identity"]; k=row["exchange"]+"|"+row["ticker"]
-            if item["result"]["status"]=="ok":
+            outcomes[k]=classify_outcome(item["result"]["status"])
+            if outcomes[k]=="completed":
                 completed.add(k); failed.discard(k)
             else: failed.add(k)
         print("US_STAGE=checkpoint-write",flush=True)
@@ -257,8 +265,14 @@ def main():
         if len(pending)>=5: flush()
         time.sleep(2)
     flush()
+    review=sum(outcomes.get(k)=="identity_review" for k in failed)
+    incomplete=sum(outcomes.get(k)=="incomplete" for k in failed)
+    errors=len(failed)-review-incomplete
     print(f"US_RESULT completed={len(completed)} failed={len(failed)} total={len(batch)}",flush=True)
-    if failed: raise SystemExit(1)
+    print(f"US_OUTCOMES identity_review={review} incomplete={incomplete} errors={errors}",flush=True)
+    # Review cases remain in the retryable checkpoint; never count them as completed.
+    # A batch with no verified records or genuine collection errors must still fail.
+    if errors or not completed: raise SystemExit(1)
 
 if __name__=="__main__":
     try:
