@@ -6,6 +6,7 @@ import asyncio
 import base64
 import json
 import os
+import re
 from urllib.parse import urlsplit
 from playwright.async_api import async_playwright
 from screener_ratio_parser import parse_ratio_rows
@@ -44,6 +45,27 @@ async def main():
                     await page.locator("#top-ratios li").first.wait_for(timeout=10000)
                     rows = await page.locator("#top-ratios li").evaluate_all("""items=>items.map(li=>({label:li.querySelector('.name')?.textContent?.trim()||'',value:li.querySelector('.number')?.textContent?.trim()||''}))""")
                     fields, _ = parse_ratio_rows(rows)
+                    # Inspect the chart endpoint using the page's actual company ID, not the peer warehouse ID.
+                    ids = await page.locator("[data-company-id]").evaluate_all("els=>[...new Set(els.map(e=>e.getAttribute('data-company-id')))]")
+                    ids = [x for x in ids if x and re.fullmatch(r"[0-9]+",x)]
+                    if len(ids) == 1:
+                        endpoint = f"https://www.screener.in/api/company/{ids[0]}/chart/"
+                        chart = await context.request.get(endpoint, params={"q":"PE-EPS","days":"3652"}, headers={"Referer":page.url,"X-Requested-With":"XMLHttpRequest"}, timeout=20000)
+                        if chart.status in (401,403,429):
+                            raise SystemExit("Chart provider access restricted; validation stopped")
+                        if chart.ok and urlsplit(chart.url).hostname == "www.screener.in":
+                            payload = await chart.json()
+                            datasets = payload.get("datasets", []) if isinstance(payload,dict) else []
+                            # Output only schema and observation counts, never financial values.
+                            for ds in datasets:
+                                metric = str(ds.get("metric",""))
+                                label = str(ds.get("label",""))
+                                if re.fullmatch(r"[A-Za-z0-9 /_-]{1,60}",metric) and re.fullmatch(r"[A-Za-z0-9 /_.:-]{1,80}",label):
+                                    print(symbol,"chart dataset",metric,label,"observations",len(ds.get("values",[])),flush=True)
+                        else:
+                            print(symbol,"chart response unavailable",chart.status,flush=True)
+                    else:
+                        print(symbol,"unambiguous chart company ID unavailable",flush=True)
                     found = [k for k in FIELDS if k in fields]
                     covered += len(found)
                     # Public logs report coverage only, not authenticated financial values.
