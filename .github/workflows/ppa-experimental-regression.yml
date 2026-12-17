@@ -14,7 +14,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: IgnitedMinds-Team/stockanalysis
-          ref: 2daeee0dbe07766af9bc020aaf98d8cdafeafd15
+          ref: 22717bcba3f0d8040a075287bcc9d9e918ae3545
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
@@ -27,7 +27,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: IgnitedMinds-Team/stockanalysis
-          ref: 9ff7d6cd52ae279a2870dc7d02876dcdcc649392
+          ref: c3c92d5a156720bbd439e6808cf7b744f932ec9d
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           persist-credentials: false
           path: baseline-checkout
