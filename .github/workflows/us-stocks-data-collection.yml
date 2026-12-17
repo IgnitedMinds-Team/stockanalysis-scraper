@@ -1,0 +1,44 @@
+name: US Stocks - Yahoo Finance Data Collection
+on:
+  workflow_dispatch:
+    inputs:
+      exchange:
+        type: choice
+        options: [All, NASDAQ, NYSE]
+        default: All
+      mode:
+        type: choice
+        options: [validate, full, fundamentals, technicals]
+        default: validate
+      batch_size:
+        type: number
+        default: 50
+      offset:
+        type: number
+        default: 0
+permissions:
+  contents: read
+concurrency:
+  group: us-stocks-collection
+  cancel-in-progress: false
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      US_UNIVERSE_URL: ${{ secrets.US_UNIVERSE_URL }}
+      US_OUTPUT_URL: ${{ secrets.US_OUTPUT_URL }}
+      US_DATA_TOKEN: ${{ secrets.US_DATA_TOKEN }}
+      US_YAHOO_AUTHORIZED: ${{ vars.US_YAHOO_AUTHORIZED }}
+      EXCHANGE: ${{ inputs.exchange }}
+      MODE: ${{ inputs.mode }}
+      BATCH_SIZE: ${{ inputs.batch_size }}
+      OFFSET: ${{ inputs.offset }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r us_stocks/requirements.txt
+      - run: python -m unittest discover -s us_stocks -p 'test_*.py'
+      - run: python us_stocks/collect.py
