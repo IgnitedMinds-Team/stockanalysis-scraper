@@ -36,8 +36,15 @@ class Edgar:
         root="https://data.sec.gov"
         facts_url=f"{root}/api/xbrl/companyfacts/CIK{cik:010d}.json"
         sub_url=f"{root}/submissions/CIK{cik:010d}.json"
-        facts=self.get(facts_url)
         sub=self.get(sub_url)
+        try:
+            facts=self.get(facts_url)
+        except requests.HTTPError as exc:
+            if exc.response is None or exc.response.status_code!=404:
+                raise
+            # A listed issuer may have submissions but no structured companyfacts.
+            # Retain verified identity and filings; do not fabricate financial facts.
+            facts={"cik":cik,"facts":{}}
         if int(facts.get("cik",-1))!=cik or int(sub.get("cik",-1))!=cik:
             raise ValueError("SEC identity mismatch")
         if row["ticker"].upper().replace("-",".") not in {str(t).upper().replace("-",".") for t in sub.get("tickers",[])}:
@@ -122,6 +129,6 @@ def recent_filings(sub,cik):
     recent=sub.get("filings",{}).get("recent",{})
     out=[]
     for form,day,acc,doc in zip(*(recent.get(k,[]) for k in ("form","filingDate","accessionNumber","primaryDocument"))):
-        if form not in ("10-K","10-Q","8-K","20-F","6-K") or not re.fullmatch(r"\d{10}-\d{2}-\d{6}",acc) or not re.fullmatch(r"[A-Za-z0-9_.-]+",doc): continue
+        if form not in ("10-K","10-Q","8-K","20-F","40-F","40-F/A","6-K") or not re.fullmatch(r"\d{10}-\d{2}-\d{6}",acc) or not re.fullmatch(r"[A-Za-z0-9_.-]+",doc): continue
         out.append({"form":form,"filed":day,"source":f"https://www.sec.gov/Archives/edgar/data/{cik}/{acc.replace('-','')}/{doc}"})
     return sorted(out,key=lambda x:x["filed"],reverse=True)[:20]
