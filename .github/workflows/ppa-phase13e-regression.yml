@@ -11,7 +11,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: IgnitedMinds-Team/stockanalysis
-          ref: 70e385f3b4e2ab032370c047623be3b6df159270
+          ref: e69643d0721f695282d9e343ab4ea85abc165979
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
@@ -78,7 +78,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: IgnitedMinds-Team/stockanalysis
-          ref: 70e385f3b4e2ab032370c047623be3b6df159270
+          ref: e69643d0721f695282d9e343ab4ea85abc165979
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
@@ -92,17 +92,53 @@ jobs:
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           persist-credentials: false
           path: baseline-checkout
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 3d566b282be918d7470a1bc3f4d2b55e55396db3
+          path: scraper
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: IgnitedMinds-Team/stockanalysis
+          ref: portfolio-runtime-data
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          path: private-data
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          pip install playwright
+          python -m playwright install --with-deps chromium
       - name: Audit live coverage
+        env:
+          SCREENER_PLAYWRIGHT_STATE_B64: ${{ secrets.SCREENER_PLAYWRIGHT_STATE_B64 }}
+          SCREENER_AUTOMATION_AUTHORIZED: ${{ vars.SCREENER_AUTOMATION_AUTHORIZED }}
         shell: bash
         run: |
           set -euo pipefail
           umask 077
           tmp=$(mktemp -d)
-          trap 'rm -rf "$tmp"' EXIT
+          trap 'rm -rf "$tmp" private-data' EXIT
+          export VALIDATION_ROOT="$tmp"
+          export REQUEST_ID=$(python -c 'import uuid; print(uuid.uuid4())')
+          python - <<'PY'
+          import json,os
+          from pathlib import Path
+          data=json.loads(Path("private-data/data/portfolio-requests/73aaccf0-f7d9-4532-9aac-49ed550d075c.json").read_text())
+          companies=[r for r in data["companies"] if r.get("ticker") in {"HINDCOPPER","APTUS"}]
+          assert len(companies)==2
+          target=Path(os.environ["VALIDATION_ROOT"])/"data/portfolio-requests"
+          target.mkdir(parents=True)
+          (target/(os.environ["REQUEST_ID"]+".json")).write_text(json.dumps({"companies":companies}))
+          PY
+          rm -rf private-data
+          python scraper/scripts/refresh-portfolio-financials.py "$tmp" >"$tmp/private.log" 2>&1 || { echo "Authenticated retrieval failed"; exit 1; }
+          unset SCREENER_PLAYWRIGHT_STATE_B64
           status=1
           for attempt in 1 2 3; do
             rm -f "$tmp/rows.json" "$tmp/report.json"
-            if PPA_REPLAY_OUTPUT="$tmp/rows.json" node scripts/run-ppa-phase13e-live-replay.mjs "$tmp/report.json" >"$tmp/live.log" 2>&1; then status=0; break; fi
+            if PPA_REPLAY_OUTPUT="$tmp/rows.json" node scripts/run-ppa-phase13e-live-replay.mjs "$tmp/report.json" "$tmp/data/portfolio-results/$REQUEST_ID.json" >"$tmp/live.log" 2>&1; then status=0; break; fi
             echo "Live audit attempt $attempt failed"
             python3 - "$tmp/report.json" "$tmp/live.log" <<'PY'
           import json,sys,os,re
