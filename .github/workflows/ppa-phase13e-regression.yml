@@ -1,4 +1,4 @@
-name: PPA Phase 13E Stock Quality Regression and Live Replay
+name: PPA Phase 13H Final Release Certification
 on:
   workflow_dispatch:
 permissions:
@@ -11,7 +11,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: IgnitedMinds-Team/stockanalysis
-          ref: e69643d0721f695282d9e343ab4ea85abc165979
+          ref: c37dda062d4fda806757d5dd3b4cb1545bc9351a
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
@@ -78,7 +78,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: IgnitedMinds-Team/stockanalysis
-          ref: e69643d0721f695282d9e343ab4ea85abc165979
+          ref: c37dda062d4fda806757d5dd3b4cb1545bc9351a
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
@@ -167,6 +167,7 @@ jobs:
           const rows=JSON.parse(fs.readFileSync(process.argv[2],'utf8'));
           for(const r of rows){
             const a=before(r),b=after(r);
+            if(!['Good','Average','Poor'].includes(b.stockQuality)||!['Hold','Sell','Partial Profit Booking','Average','Add more','Hold To Recover'].includes(b.action)||!b.details?.trim()||b.decisionAudit?.action!==b.action||b.decisionAudit?.stockQuality!==b.stockQuality)throw Error('Decision consistency gate failed '+r.ticker);
             console.log('POLICY COMPARISON '+JSON.stringify({ticker:r.ticker,before:a.action,after:b.action,beforeFraction:a.bookingFraction??null,afterFraction:b.bookingFraction??null,beforeQuality:a.stockQuality,afterQuality:b.stockQuality}));
           }
           JS
