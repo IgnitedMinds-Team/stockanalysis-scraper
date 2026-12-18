@@ -2,6 +2,7 @@
 import os, time, re, math
 from datetime import date, timedelta
 import requests
+from sector_metrics import sector, selected_filings, extract, reviewed
 
 class Edgar:
     def __init__(self, agent):
@@ -22,6 +23,22 @@ class Edgar:
             response.raise_for_status()
             return response.json()
         raise RuntimeError("SEC temporarily unavailable")
+
+    def filing_html(self,url):
+        # SEC Fair Access: same identified session, bounded requests and payload.
+        for attempt in range(2):
+            time.sleep(0.25)
+            with self.session.get(url,timeout=40,stream=True,headers={"Accept":"text/html"}) as response:
+                if response.status_code in (429,500,502,503,504):
+                    time.sleep(5*(attempt+1));continue
+                response.raise_for_status()
+                chunks=[];size=0
+                for chunk in response.iter_content(chunk_size=65536):
+                    size+=len(chunk)
+                    if size>30_000_000:raise ValueError("SEC filing too large")
+                    chunks.append(chunk)
+                return b"".join(chunks).decode("utf-8",errors="replace")
+        raise RuntimeError("SEC filing temporarily unavailable")
 
     @staticmethod
     def ticker_key(value):
@@ -94,8 +111,23 @@ class Edgar:
             return {"status":"identity_unverified","identity_reason":"companyfacts_identity_mismatch"}
         if not any(self.ticker_key(t)==self.ticker_key(row["ticker"]) and self.exchange_key(e)==self.exchange_key(row["exchange"]) for t,e in zip(sub.get("tickers",[]),sub.get("exchanges",[]))):
             raise ValueError("SEC ticker mismatch")
+        annual,quarterly=annual_facts(facts),quarterly_facts(facts)
+        sic=normalize_sic(sub.get("sic"))
+        if sector(sic):
+            for filing in selected_filings(sub,cik):
+                target=annual if filing["annual"] else quarterly
+                if filing["end"] not in target:continue
+                metrics={}
+                try:
+                    metrics=extract(self.filing_html(filing["source"]),cik,sic,filing)
+                except (requests.RequestException,ValueError,RuntimeError,UnicodeError):
+                    # A blocked or untagged filing must not discard validated core financials.
+                    pass
+                # Reviewed exact-filing disclosures have explicit definitions and scope.
+                metrics.update(reviewed(cik,filing))
+                if metrics:target[filing["end"]]["Reported Sector Metrics"]=metrics
         return {"status":"ok","cik":cik,"ticker":row["ticker"],"exchange":row["exchange"],"source":facts_url,"submissions_source":sub_url,
-                "annual":annual_facts(facts),"quarterly":quarterly_facts(facts),"native_financial_evidence":native_financial_evidence(facts),"issuer_market_evidence":issuer_market_evidence(facts),"issuer_is_fund":any(form in ("N-CSR","N-CSRS","N-CEN","N-2","N-2/A") for form in sub.get("filings",{}).get("recent",{}).get("form",[])),"issuer_sic":normalize_sic(sub.get("sic")),"issuer_sic_description":sub.get("sicDescription"),"filings":recent_filings(sub,cik)}
+                "annual":annual,"quarterly":quarterly,"native_financial_evidence":native_financial_evidence(facts),"issuer_market_evidence":issuer_market_evidence(facts),"issuer_is_fund":any(form in ("N-CSR","N-CSRS","N-CEN","N-2","N-2/A") for form in sub.get("filings",{}).get("recent",{}).get("form",[])),"issuer_sic":normalize_sic(sub.get("sic")),"issuer_sic_description":sub.get("sicDescription"),"filings":recent_filings(sub,cik)}
 
 def normalize_sic(value):
     raw=str(value or "").strip()
