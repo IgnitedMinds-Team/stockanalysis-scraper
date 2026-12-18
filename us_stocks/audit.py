@@ -19,6 +19,16 @@ def audit(root):
             if k in indexed: raise ValueError("Duplicate index identity")
             indexed[k]=r
     counts=Counter()
+    counts["cross_exchange_tickers"]=sum(n>1 for n in Counter(k[1] for k in expected).values())
+    completed,failed=set(),set()
+    for p in (root/"checkpoints").glob("*.json"):
+        checkpoint=json.loads(p.read_text())
+        completed.update(checkpoint["completed"])
+        failed.update(checkpoint["failed"])
+    keys={"|".join(k) for k in expected}
+    counts["checkpoint_completed"]=len(completed & keys)
+    counts["checkpoint_unresolved"]=len((failed-completed) & keys)
+    counts["checkpoint_unattempted"]=len(keys-completed-failed)
     for k in expected:
         counts["universe"]+=1
         counts[k[0]+"_universe"]+=1
@@ -43,7 +53,7 @@ def audit(root):
             rows=sec.get(period) or {}
             if rows: counts[period+"_available"]+=1
             for field in ("Total Revenue","Net Income","Basic EPS","Operating Cash Flow","Total Assets"):
-                if sum(field in v for v in rows.values())>=2: counts[period+"_"+field.replace(" ","_")+"_two_periods"]+=1
+                if sum(isinstance(v.get(field),dict) and isinstance(v[field].get("value"),(int,float)) and not isinstance(v[field]["value"],bool) for v in rows.values())>=2: counts[period+"_"+field.replace(" ","_")+"_two_periods"]+=1
     counts["index_outside_universe"]=len(set(indexed)-expected)
     counts["indexed"]=len(indexed)
     return dict(sorted(counts.items()))
