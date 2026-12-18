@@ -6,7 +6,7 @@ const [app,baseline,staged]=process.argv.slice(2);
 if(!app||!baseline||!staged)throw Error('Three private checkout paths required');
 const {decodeShard}=await import(pathToFileURL(resolve(app,'us-stocks/github-store.js')));
 const {buildRows}=await import(pathToFileURL(resolve(app,'api/us-stocks.js')));
-const keys=['revenue','net_profit','eps','opm','roe','roce','operating_return_on_capital','debt_to_equity','roa','net_interest_income','noninterest_income','noninterest_expense','bank_unadjusted_efficiency_ratio','credit_loss_provision','net_loans','deposits','net_loan_to_deposit_ratio','loan_loss_allowance_ratio','insurance_claims_ratio','insurance_premiums','insurance_claims','insurance_acquisition_costs','other_underwriting_expense','real_estate_assets','rental_lease_income','market_cap','cmp','pe','industry_pe','peg','identity','sic'];
+const keys=['revenue','net_profit','eps','opm','roe','roce','operating_return_on_capital','debt_to_equity','roa','net_interest_income','noninterest_income','noninterest_expense','bank_unadjusted_efficiency_ratio','credit_loss_provision','net_loans','deposits','net_loan_to_deposit_ratio','loan_loss_allowance_ratio','insurance_claims_ratio','insurance_premiums','insurance_claims','insurance_acquisition_costs','other_underwriting_expense','real_estate_assets','rental_lease_income','nim','cet1_ratio','nonperforming_loan_ratio','combined_ratio','underwriting_profit','underwriting_margin','ffo','affo','noi','market_cap','cmp','pe','industry_pe','peg','identity','sic'];
 function load(root){
  const records=[];
  for(const ex of ['NASDAQ','NYSE']){
