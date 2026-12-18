@@ -1,5 +1,5 @@
 """SEC public filings supplement. Never infer sentiment from filing metadata."""
-import os, time, re, math
+import os, time, re, math, json
 from datetime import date, timedelta
 import requests
 from sector_metrics import sector, selected_filings, extract, reviewed
@@ -12,6 +12,9 @@ class Edgar:
         self.session.headers.update({"User-Agent":agent,"Accept":"application/json"})
         self.index = None
         self.alternative_index = None
+        self.reference_index = {}
+        if os.getenv("US_REFERENCE_INDEX_PATH"):
+            with open(os.environ["US_REFERENCE_INDEX_PATH"]) as f:self.reference_index=json.load(f)
 
     def get(self,url):
         for attempt in range(3):
@@ -127,7 +130,7 @@ class Edgar:
                 metrics.update(reviewed(cik,filing))
                 if metrics:target[filing["end"]]["Reported Sector Metrics"]=metrics
         return {"status":"ok","cik":cik,"ticker":row["ticker"],"exchange":row["exchange"],"source":facts_url,"submissions_source":sub_url,
-                "annual":annual,"quarterly":quarterly,"native_financial_evidence":native_financial_evidence(facts),"issuer_market_evidence":issuer_market_evidence(facts),"issuer_is_fund":any(form in ("N-CSR","N-CSRS","N-CEN","N-2","N-2/A") for form in sub.get("filings",{}).get("recent",{}).get("form",[])),"issuer_sic":normalize_sic(sub.get("sic")),"issuer_sic_description":sub.get("sicDescription"),"filings":recent_filings(sub,cik)}
+                "annual":annual,"quarterly":quarterly,"native_financial_evidence":native_financial_evidence(facts),"issuer_market_evidence":{**issuer_market_evidence(facts),**reference_market_evidence(facts,sub,row,self.reference_index)},"issuer_is_fund":any(form in ("N-CSR","N-CSRS","N-CEN","N-2","N-2/A") for form in sub.get("filings",{}).get("recent",{}).get("form",[])),"issuer_sic":normalize_sic(sub.get("sic")),"issuer_sic_description":sub.get("sicDescription"),"filings":recent_filings(sub,cik)}
 
 def normalize_sic(value):
     raw=str(value or "").strip()
@@ -354,6 +357,31 @@ def issuer_market_evidence(body):
             if len({x["value"] for x in selected})==1:
                 out[label]=selected[0]
     return out
+
+def reference_market_evidence(body,sub,row,index):
+    """Retrospective estimate only; no current market quote is manufactured."""
+    ticker=Edgar.ticker_key(row.get("ticker"));exchange=Edgar.exchange_key(row.get("exchange"))
+    ref=index.get(f"{exchange}|{ticker}")
+    if not isinstance(ref,dict) or ref.get("cik")!=int(sub.get("cik",-1)) or ref.get("ticker")!=ticker or ref.get("exchange")!=exchange:return {}
+    if len(sub.get("tickers",[]))!=1 or Edgar.ticker_key(sub["tickers"][0])!=ticker:return {}
+    if any(f in ("N-CSR","N-CSRS","N-CEN","N-2","N-2/A","20-F","40-F") for f in sub.get("filings",{}).get("recent",{}).get("form",[])):return {}
+    try:day=date.fromisoformat(ref["as_of"])
+    except (ValueError,TypeError,KeyError):return {}
+    if day>date.today():return {}
+    result={"reference":ref}
+    candidates=[]
+    for taxonomy,tag in (("dei","EntityCommonStockSharesOutstanding"),("us-gaap","CommonStockSharesOutstanding")):
+        for x in body.get("facts",{}).get(taxonomy,{}).get(tag,{}).get("units",{}).get("shares",[]):
+            try:
+                end=date.fromisoformat(x["end"]);filed=date.fromisoformat(x["filed"]);value=x["val"]
+                if not 0<=(day-end).days<=45 or not end<=filed<=date.today() or x.get("start") or x.get("form") not in ("10-K","10-Q","10-K/A","10-Q/A"):continue
+                if isinstance(value,bool) or not isinstance(value,(int,float)) or not math.isfinite(value) or value<=0 or int(value)!=value or not re.fullmatch(r"\d{10}-\d{2}-\d{6}",x["accn"]):continue
+                candidates.append(dict(value=value,unit="shares",tag=tag,end=x["end"],filed=x["filed"],accession=x["accn"],scope="single_listed_common_equity_estimate"))
+            except (KeyError,ValueError,TypeError,OverflowError):continue
+    if candidates:
+        selected=[x for x in candidates if x["end"]==max(y["end"] for y in candidates)]
+        if len({x["value"] for x in selected})==1:result["reference_shares"]=min(selected,key=lambda x:x["filed"])
+    return result
 
 def annual_facts(body):
     return period_facts(body)
