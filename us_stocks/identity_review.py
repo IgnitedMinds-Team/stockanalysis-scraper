@@ -35,7 +35,7 @@ def live_directories():
         if len(result[exchange])<500: raise ValueError("Directory unexpectedly small")
     return result
 
-def review(root):
+def review(root, output=None):
     import json
     from pathlib import Path
     from collect import universe
@@ -109,6 +109,11 @@ def review(root):
             except Exception:
                 verification["sec_request_error"]+=1
     reconciled=reconcile_universe((root/"universe.xlsx").read_bytes(),migration_payloads)
+    if output is not None:
+        output=Path(output)
+        output.mkdir(mode=0o700,parents=True,exist_ok=True)
+        (output/"plans.json").write_text(json.dumps(migration_payloads,default=str,allow_nan=False))
+        (output/"universe.xlsx").write_bytes(reconciled)
     return {"universe_reconciliation_validated":bool(reconciled),"reviewed":len(rows),"directory_counts":summarize(rows,directories),"reconciliation_counts":dict(reconciliation),"verification_counts":dict(verification),"recovery_plan_counts":dict(recovery_plan),"financial_preview_counts":dict(financial_preview),"evidence_groups":dict(evidence_groups),"collection_error_types":dict(error_types),"migration_payloads_validated":len(migration_payloads)}
 
 if __name__=="__main__":
