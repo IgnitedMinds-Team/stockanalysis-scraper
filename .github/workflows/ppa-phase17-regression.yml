@@ -1,4 +1,4 @@
-name: PPA Phase 17 Company Validation Regression
+name: PPA Phase 18 Company Validation Regression
 on:
   workflow_dispatch:
 permissions:
@@ -11,7 +11,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: IgnitedMinds-Team/stockanalysis
-          ref: cd7158d5ab476668effb8292f1c58f7b6bccd5bc
+          ref: 5aaed36cb6347d0c0bf764f3b81e87e57962cbce
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
@@ -55,7 +55,7 @@ jobs:
               failed=1
             fi
             if [[ "$test" == */test-portfolio-decisions.mjs ]]; then
-              python3 -c 'import re,sys; s=open(sys.argv[1],errors="replace").read(); allowed="Hold|Sell|Partial Institutional Decision|Average|Add more|Hold To Recover|Good|Poor|Review required"; print("\n".join("DECISION "+k+"="+v for k,v in re.findall(r"\"(expected|actual|quality)\"\s*:\s*\"("+allowed+r")\"",s)))' /tmp/ppa-test.log || true
+              python3 -c 'import re,sys; s=open(sys.argv[1],errors="replace").read(); allowed="Hold|Sell|Partial Profit Booking|Average|Add more|Hold To Recover|Good|Poor|Review required"; print("\n".join("DECISION "+k+"="+v for k,v in re.findall(r"\"(expected|actual|quality)\"\s*:\s*\"("+allowed+r")\"",s)))' /tmp/ppa-test.log || true
             fi
             rm -f /tmp/ppa-test.log
           done
@@ -78,7 +78,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: IgnitedMinds-Team/stockanalysis
-          ref: cd7158d5ab476668effb8292f1c58f7b6bccd5bc
+          ref: 5aaed36cb6347d0c0bf764f3b81e87e57962cbce
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
@@ -157,7 +157,7 @@ jobs:
           import json,sys
           r=json.load(open(sys.argv[1]))
           for row in r["rows"]:
-              print(json.dumps({k:row.get(k) for k in ('ticker','quality','action','details','missing','cashEvidence','sectorScore','reportingPerimeter','valuation','valuationPremiumPct')}))
+              print(json.dumps({k:row.get(k) for k in ('ticker','quality','action','details','missing','cashEvidence','sectorScore','reportingPerimeter','valuation','valuationPremiumPct','valuationCoverageAudit')}))
           print("Complete coverage:",sum(bool(x["coverage"]) for x in r["rows"]),"/",len(r["rows"]))
           print("Expected restructuring deferrals:",r.get("expectedPerimeterDeferrals",0))
           PY
