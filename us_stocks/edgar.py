@@ -95,7 +95,11 @@ class Edgar:
         if not any(self.ticker_key(t)==self.ticker_key(row["ticker"]) and self.exchange_key(e)==self.exchange_key(row["exchange"]) for t,e in zip(sub.get("tickers",[]),sub.get("exchanges",[]))):
             raise ValueError("SEC ticker mismatch")
         return {"status":"ok","cik":cik,"ticker":row["ticker"],"exchange":row["exchange"],"source":facts_url,"submissions_source":sub_url,
-                "annual":annual_facts(facts),"quarterly":quarterly_facts(facts),"native_financial_evidence":native_financial_evidence(facts),"issuer_market_evidence":issuer_market_evidence(facts),"issuer_is_fund":any(form in ("N-CSR","N-CSRS","N-CEN","N-2","N-2/A") for form in sub.get("filings",{}).get("recent",{}).get("form",[])),"issuer_sic":sub.get("sic"),"issuer_sic_description":sub.get("sicDescription"),"filings":recent_filings(sub,cik)}
+                "annual":annual_facts(facts),"quarterly":quarterly_facts(facts),"native_financial_evidence":native_financial_evidence(facts),"issuer_market_evidence":issuer_market_evidence(facts),"issuer_is_fund":any(form in ("N-CSR","N-CSRS","N-CEN","N-2","N-2/A") for form in sub.get("filings",{}).get("recent",{}).get("form",[])),"issuer_sic":normalize_sic(sub.get("sic")),"issuer_sic_description":sub.get("sicDescription"),"filings":recent_filings(sub,cik)}
+
+def normalize_sic(value):
+    raw=str(value or "").strip()
+    return raw.zfill(4) if re.fullmatch(r"[0-9]{1,4}",raw) and int(raw)>0 else None
 
 # Only consolidated, standard US-GAAP facts in matching units.
 TAGS={
@@ -110,6 +114,8 @@ TAGS={
  "Income Tax Expense":("USD",("IncomeTaxExpenseBenefit",)),
  "Net Interest Income":("USD",("InterestIncomeExpenseNet",)),
  "Provision For Credit Losses":("USD",("ProvisionForLoanLeaseAndOtherLosses",)),
+ "Rental Lease Income":("USD",("OperatingLeaseLeaseIncome",)),
+ "Other Underwriting Expense":("USD",("OtherUnderwritingExpense",)),
  "Insurance Premiums Earned":("USD",("PremiumsEarnedNet",)),
  "Insurance Claims Expense":("USD",("PolicyholderBenefitsAndClaimsIncurredNet",)),
  "Total Assets":("USD",("Assets",)),
@@ -186,6 +192,50 @@ def reconstruct_quarters(entries, tag, unit, forms):
         if key not in out or q["filed"]>out[key]["filed"]: out[key]=q
     return out
 
+# Every combination is non-overlapping; do not infer missing components as zero.
+DEBT_PATTERNS=(
+    ("LongTermDebtAndShortTermBorrowings",),
+    ("DebtCurrent","LongTermDebtNoncurrent"),
+    ("LongTermDebtCurrent","LongTermDebtNoncurrent","ShortTermBorrowings"),
+    ("LongTermDebt","ShortTermBorrowings"),
+    ("CurrentBorrowings","NoncurrentBorrowings"),
+)
+APPLE_COMMERCIAL_PAPER=("LongTermDebtCurrent","LongTermDebtNoncurrent","CommercialPaper")
+
+def aligned_borrowings(taxonomy, unit, forms, quarterly, cik):
+    """Choose a complete common filing, rather than independently newest facts."""
+    equities=("StockholdersEquity","EquityAttributableToOwnersOfParent")
+    tags=set(equities)|{t for p in DEBT_PATTERNS for t in p}|set(APPLE_COMMERCIAL_PAPER)
+    groups={}
+    for tag in tags:
+        for x in taxonomy.get(tag,{}).get("units",{}).get(unit,[]):
+            try:
+                end,filed=date.fromisoformat(x["end"]),date.fromisoformat(x["filed"])
+                if x.get("start") or x.get("form") not in forms or not end<=filed<=date.today(): continue
+                if x.get("fp") not in (("Q1","Q2","Q3","FY") if quarterly else ("FY",)): continue
+                if not re.fullmatch(r"\d{10}-\d{2}-\d{6}",x["accn"]): continue
+                v=x["val"]
+                if isinstance(v,bool) or not isinstance(v,(int,float)) or not math.isfinite(v): continue
+            except (TypeError,KeyError,ValueError,OverflowError): continue
+            group=groups.setdefault((x["end"],x["filed"],x["accn"]),{})
+            fact=dict(value=v,tag=tag,unit=unit,end=x["end"],filed=x["filed"],accession=x["accn"],form=x["form"])
+            if tag not in group: group[tag]=fact
+            elif group[tag]!=fact: group[tag]=None
+    out={}
+    for (end,filed,acc),group in sorted(groups.items(),reverse=True):
+        if end in out: continue
+        equity=next((group[t] for t in equities if group.get(t) and group[t]["value"]>0),None)
+        if not equity: continue
+        patterns=DEBT_PATTERNS
+        # The Apple 2026 10-K explicitly reconciles commercial paper and term debt.
+        if cik==320193 and acc=="0000320193-26-000026" and end in ("2026-09-26","2025-09-27"):
+            patterns+= (APPLE_COMMERCIAL_PAPER,)
+        for pattern in patterns:
+            if all(group.get(t) and group[t]["value"]>=0 for t in pattern):
+                out[end]={"components":[group[t] for t in pattern],"equity":equity}
+                break
+    return out
+
 def period_facts(body,quarterly=False,currency="USD",taxonomy_name=None):
     all_facts=body.get("facts",{})
     taxonomy=all_facts.get("us-gaap",{})
@@ -237,6 +287,14 @@ def period_facts(body,quarterly=False,currency="USD",taxonomy_name=None):
     if not quarterly:
         dates={end for end,row in out.items() if any(k not in INSTANT for k in row)}
         out={end:row for end,row in out.items() if end in dates}
+    for end,proof in aligned_borrowings(taxonomy,currency,forms,quarterly,body.get("cik")).items():
+        if end not in out: continue
+        row=out[end]
+        equity=row.get("Stockholders Equity",{})
+        legacy=(("Total Debt",),("Current Debt","Long Term Debt Noncurrent"),("Long Term Debt Current","Long Term Debt Noncurrent","Short Term Borrowings"))
+        if equity.get("value",0)>0 and any(all(row.get(k,{}).get("accession")==equity.get("accession") and row.get(k,{}).get("value",-1)>=0 for k in pattern) for pattern in legacy):
+            continue
+        row["Aligned Borrowings"]=proof
     return dict(sorted(out.items()))
 
 def issuer_market_evidence(body):
