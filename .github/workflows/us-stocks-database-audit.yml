@@ -1,0 +1,34 @@
+name: US Stocks - Database Completeness Audit
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: us-stocks-collection
+  cancel-in-progress: false
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: us-private-collection
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: IgnitedMinds-Team/stockanalysis
+          ref: us-stock-data
+          token: ${{ secrets.US_APP_READ_TOKEN }}
+          persist-credentials: false
+          sparse-checkout: us-data/v1
+          path: private-data
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r us_stocks/requirements.txt
+      - name: Audit aggregate coverage
+        run: python us_stocks/audit.py private-data/us-data/v1
+      - name: Remove private files
+        if: always()
+        run: rm -rf private-data
