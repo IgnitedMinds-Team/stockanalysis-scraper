@@ -44,6 +44,9 @@ def audit(root):
         if r.get("lastRefreshStatus")=="failed": counts["refresh_failed"]+=1
         if not r.get("identityVerified") or r.get("lastIdentityStatus")!="ok":
             counts["identity_unverified"]+=1
+            reason=r.get("lastIdentityFailureReason")
+            allowed={"ambiguous_primary_cik","universe_exchange_conflict","primary_exchange_mismatch","ticker_not_in_sec_indexes","ambiguous_alternative_cik","submissions_cik_mismatch","submissions_ticker_exchange_mismatch","unresolved"}
+            counts["identity_reason_"+(reason if isinstance(reason,str) and reason in allowed else "not_retained")]+=1
             continue
         counts["identity_verified"]+=1
         sec=r.get("secEvidence") or {}
