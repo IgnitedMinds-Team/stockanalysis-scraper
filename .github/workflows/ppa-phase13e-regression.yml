@@ -1,4 +1,4 @@
-name: PPA Phase 13E Stock Quality Regression
+name: PPA Phase 13E Stock Quality Regression and Live Replay
 on:
   workflow_dispatch:
 permissions:
@@ -11,7 +11,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: IgnitedMinds-Team/stockanalysis
-          ref: ba6a9b958d0579970fdbb9cb2b1b49aa58a3c4c1
+          ref: f62ff25b80b6e8679a457e3c55fea15714c96fb0
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
@@ -71,3 +71,49 @@ jobs:
           path: ppa-layout-preview/*.xlsx
           if-no-files-found: error
           retention-days: 7
+  live_replay:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: IgnitedMinds-Team/stockanalysis
+          ref: f62ff25b80b6e8679a457e3c55fea15714c96fb0
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - run: npm install --no-save --package-lock=false exceljs@4.4.0 playwright@1.58.2
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: IgnitedMinds-Team/stockanalysis
+          ref: 338405d9e28ff93006be46383a345cda5b6edab5
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          persist-credentials: false
+          path: baseline-checkout
+      - name: Audit live coverage
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          PPA_REPLAY_OUTPUT="$tmp/rows.json" node scripts/run-ppa-phase13e-live-replay.mjs "$tmp/report.json" >"$tmp/live.log" 2>&1 || { echo "Financial source audit failed"; exit 1; }
+          python3 - "$tmp/report.json" <<'PY'
+          import json,sys
+          r=json.load(open(sys.argv[1]))
+          for row in r["rows"]:
+              print(json.dumps(row))
+          print("Complete coverage:",sum(bool(x["coverage"]) for x in r["rows"]),"/",len(r["rows"]))
+          PY
+          node --input-type=module - "$tmp/rows.json" <<'JS'
+          import fs from 'node:fs';
+          import {selectPortfolioAction as before} from './baseline-checkout/lib/portfolio-decisions.js';
+          import {selectPortfolioAction as after} from './lib/portfolio-decisions.js';
+          const rows=JSON.parse(fs.readFileSync(process.argv[2],'utf8'));
+          for(const r of rows){
+            const a=before(r),b=after(r);
+            console.log('POLICY COMPARISON '+JSON.stringify({ticker:r.ticker,before:a.action,after:b.action,beforeFraction:a.bookingFraction??null,afterFraction:b.bookingFraction??null,quality:b.stockQuality}));
+          }
+          JS
