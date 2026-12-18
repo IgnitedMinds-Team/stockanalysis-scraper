@@ -11,7 +11,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: IgnitedMinds-Team/stockanalysis
-          ref: fd7bdb8a6c34d43374bfb6eec1f88364e5f2579d
+          ref: 70e385f3b4e2ab032370c047623be3b6df159270
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
@@ -78,7 +78,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: IgnitedMinds-Team/stockanalysis
-          ref: fd7bdb8a6c34d43374bfb6eec1f88364e5f2579d
+          ref: 70e385f3b4e2ab032370c047623be3b6df159270
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
@@ -108,7 +108,7 @@ jobs:
           import json,sys,os,re
           if os.path.exists(sys.argv[1]):
               for row in json.load(open(sys.argv[1]))["rows"]:
-                  print(json.dumps({k:row.get(k) for k in ("ticker","coverage","missing","identitySource")}))
+                  print(json.dumps({k:row.get(k) for k in ("ticker","coverage","missing","identitySource","financialSourceAudit","reportingPerimeter","sectorAssessment")}))
           else:
               s=open(sys.argv[2],errors="replace").read()
               print("Missing quote tickers:",re.findall(r"Missing quote ([A-Z0-9]+)",s))
@@ -131,6 +131,6 @@ jobs:
           const rows=JSON.parse(fs.readFileSync(process.argv[2],'utf8'));
           for(const r of rows){
             const a=before(r),b=after(r);
-            console.log('POLICY COMPARISON '+JSON.stringify({ticker:r.ticker,before:a.action,after:b.action,beforeFraction:a.bookingFraction??null,afterFraction:b.bookingFraction??null,quality:b.stockQuality}));
+            console.log('POLICY COMPARISON '+JSON.stringify({ticker:r.ticker,before:a.action,after:b.action,beforeFraction:a.bookingFraction??null,afterFraction:b.bookingFraction??null,beforeQuality:a.stockQuality,afterQuality:b.stockQuality}));
           }
           JS
