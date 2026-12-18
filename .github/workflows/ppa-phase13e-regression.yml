@@ -99,7 +99,24 @@ jobs:
           umask 077
           tmp=$(mktemp -d)
           trap 'rm -rf "$tmp"' EXIT
-          PPA_REPLAY_OUTPUT="$tmp/rows.json" node scripts/run-ppa-phase13e-live-replay.mjs "$tmp/report.json" >"$tmp/live.log" 2>&1 || { echo "Financial source audit failed"; exit 1; }
+          status=1
+          for attempt in 1 2 3; do
+            rm -f "$tmp/rows.json" "$tmp/report.json"
+            if PPA_REPLAY_OUTPUT="$tmp/rows.json" node scripts/run-ppa-phase13e-live-replay.mjs "$tmp/report.json" >"$tmp/live.log" 2>&1; then status=0; break; fi
+            echo "Live audit attempt $attempt failed"
+            python3 - "$tmp/report.json" "$tmp/live.log" <<'PY'
+          import json,sys,os,re
+          if os.path.exists(sys.argv[1]):
+              for row in json.load(open(sys.argv[1]))["rows"]:
+                  print(json.dumps({k:row.get(k) for k in ("ticker","coverage","missing","identitySource")}))
+          else:
+              s=open(sys.argv[2],errors="replace").read()
+              print("Missing quote tickers:",re.findall(r"Missing quote ([A-Z0-9]+)",s))
+              print("Error types:",sorted(set(re.findall(r"\b(?:TypeError|ReferenceError|SyntaxError|TimeoutError|Error)\b",s))))
+          PY
+            sleep 5
+          done
+          test "$status" -eq 0
           python3 - "$tmp/report.json" <<'PY'
           import json,sys
           r=json.load(open(sys.argv[1]))
