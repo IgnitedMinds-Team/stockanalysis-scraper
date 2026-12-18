@@ -28,6 +28,8 @@ jobs:
           python-version: '3.12'
       - run: pip install -r us_stocks/requirements.txt
       - name: Review aggregate exchange identity
+        env:
+          SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
         run: python us_stocks/identity_review.py private-data/us-data/v1
       - name: Remove private files
         if: always()
