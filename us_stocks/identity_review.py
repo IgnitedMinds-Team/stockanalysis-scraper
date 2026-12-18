@@ -80,7 +80,10 @@ def review(root):
                         group="same_exchange" if candidate["exchange"]==exchange else "migration"
                         try:
                             evidence=agent.collect(candidate)
-                            if evidence.get("status")!="ok" or evidence.get("cik")!=cik:
+                            if evidence.get("identity_reason")=="companyfacts_identity_mismatch":
+                                financial_preview["financial_quarantined"]+=1
+                                evidence_groups[group+"_financial_quarantined"]+=1
+                            elif evidence.get("status")!="ok" or evidence.get("cik")!=cik:
                                 financial_preview["identity_changed"]+=1
                                 evidence_groups[group+"_identity_changed"]+=1
                             else:
