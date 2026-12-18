@@ -43,7 +43,8 @@ class Edgar:
         matches={int(x["cik"]) for x in self.index if self.ticker_key(x.get("ticker"))==ticker and self.exchange_key(x.get("exchange"))==exchange}
         if len(matches)==1:
             return next(iter(matches))
-        if matches or row.get("cross_exchange_conflict"):
+        if matches or row.get("cross_exchange_conflict") or any(
+                self.ticker_key(x.get("ticker"))==ticker for x in self.index):
             return None
         if self.alternative_index is None:
             data=self.get("https://www.sec.gov/files/company_tickers.json")
