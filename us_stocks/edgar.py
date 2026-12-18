@@ -35,6 +35,7 @@ class Edgar:
                 "NASDAQ CAPITAL MARKET":"NASDAQ","NASDAQ STOCK MARKET":"NASDAQ"}.get(key,key)
 
     def cik(self,row):
+        self.identity_reason="unresolved"
         if self.index is None:
             data=self.get("https://www.sec.gov/files/company_tickers_exchange.json")
             self.index=[dict(zip(data["fields"],x)) for x in data["data"]]
@@ -43,28 +44,37 @@ class Edgar:
         matches={int(x["cik"]) for x in self.index if self.ticker_key(x.get("ticker"))==ticker and self.exchange_key(x.get("exchange"))==exchange}
         if len(matches)==1:
             return next(iter(matches))
-        if matches or row.get("cross_exchange_conflict") or any(
-                self.ticker_key(x.get("ticker"))==ticker for x in self.index):
+        if matches:
+            self.identity_reason="ambiguous_primary_cik"
+            return None
+        if row.get("cross_exchange_conflict"):
+            self.identity_reason="universe_exchange_conflict"
+            return None
+        if any(self.ticker_key(x.get("ticker"))==ticker for x in self.index):
+            self.identity_reason="primary_exchange_mismatch"
             return None
         if self.alternative_index is None:
             data=self.get("https://www.sec.gov/files/company_tickers.json")
             self.alternative_index=list(data.values())
         candidates={int(x["cik_str"]) for x in self.alternative_index if self.ticker_key(x.get("ticker"))==ticker}
         if len(candidates)!=1:
+            self.identity_reason="ticker_not_in_sec_indexes" if not candidates else "ambiguous_alternative_cik"
             return None
         cik=next(iter(candidates))
         sub=self.get(f"https://data.sec.gov/submissions/CIK{cik:010d}.json")
         if int(sub.get("cik",-1))!=cik:
+            self.identity_reason="submissions_cik_mismatch"
             return None
         if not any(self.ticker_key(t)==ticker and self.exchange_key(e)==exchange
                    for t,e in zip(sub.get("tickers",[]),sub.get("exchanges",[]))):
+            self.identity_reason="submissions_ticker_exchange_mismatch"
             return None
         return cik
 
     def collect(self,row):
         cik=self.cik(row)
         if cik is None:
-            return {"status":"identity_unverified"}
+            return {"status":"identity_unverified","identity_reason":self.identity_reason}
         root="https://data.sec.gov"
         facts_url=f"{root}/api/xbrl/companyfacts/CIK{cik:010d}.json"
         sub_url=f"{root}/submissions/CIK{cik:010d}.json"
