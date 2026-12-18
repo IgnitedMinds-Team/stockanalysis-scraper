@@ -124,11 +124,29 @@ TAGS={
  "Diluted Weighted Average Shares":("shares",("WeightedAverageNumberOfDilutedSharesOutstanding",))
 }
 INSTANT={"Total Assets","Current Assets","Total Liabilities","Current Liabilities","Stockholders Equity","Cash And Cash Equivalents","Long Term Debt Current","Long Term Debt Noncurrent","Short Term Borrowings"}
+IFRS_TAGS={
+ "Total Revenue":("Revenue",), "Net Income":("ProfitLossAttributableToOwnersOfParent",),
+ "Basic EPS":("BasicEarningsLossPerShare",), "Diluted EPS":("DilutedEarningsLossPerShare",),
+ "Operating Income":("ProfitLossFromOperatingActivities",), "Gross Profit":("GrossProfit",),
+ "Total Assets":("Assets",), "Current Assets":("CurrentAssets",),
+ "Total Liabilities":("Liabilities",), "Current Liabilities":("CurrentLiabilities",),
+ "Stockholders Equity":("EquityAttributableToOwnersOfParent",),
+ "Cash And Cash Equivalents":("CashAndCashEquivalents",),
+ "Operating Cash Flow":("CashFlowsFromUsedInOperatingActivities",),
+ "Investing Cash Flow":("CashFlowsFromUsedInInvestingActivities",),
+ "Financing Cash Flow":("CashFlowsFromUsedInFinancingActivities",),
+ "Capital Expenditure":("PurchaseOfPropertyPlantAndEquipment",)
+}
 def period_facts(body,quarterly=False):
-    taxonomy=body.get("facts",{}).get("us-gaap",{})
+    all_facts=body.get("facts",{})
+    taxonomy=all_facts.get("us-gaap",{})
+    tag_map=TAGS
+    if not taxonomy:
+        taxonomy=all_facts.get("ifrs-full",{})
+        tag_map={label:(TAGS[label][0],tags) for label,tags in IFRS_TAGS.items()}
     out={}
-    forms=("10-Q","10-Q/A","10-K","10-K/A","20-F","20-F/A") if quarterly else ("10-K","10-K/A","20-F","20-F/A")
-    for label,(unit,tags) in TAGS.items():
+    forms=("10-Q","10-Q/A","10-K","10-K/A","20-F","20-F/A","40-F","40-F/A","6-K") if quarterly else ("10-K","10-K/A","20-F","20-F/A","40-F","40-F/A")
+    for label,(unit,tags) in tag_map.items():
         by_end={}
         for tag in tags:
             for x in taxonomy.get(tag,{}).get("units",{}).get(unit,[]):
