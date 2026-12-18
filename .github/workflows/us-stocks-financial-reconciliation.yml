@@ -26,10 +26,10 @@ jobs:
           import os,json
           from edgar import Edgar
           edgar=Edgar(os.environ['SEC_USER_AGENT'])
-          for ticker,exchange in [('EXR','NYSE'),('GWW','NYSE'),('GKOS','NYSE'),('ARL','NYSE'),('BDJ','NYSE'),('JPM','NYSE'),('AAPL','NASDAQ'),('BIPC','NYSE')]:
+          for ticker,exchange in [('EXR','NYSE'),('GWW','NYSE'),('GKOS','NYSE'),('ARL','NYSE'),('BDJ','NYSE'),('JPM','NYSE'),('AAPL','NASDAQ'),('BIPC','NYSE'),('BRK.B','NYSE'),('PGR','NYSE'),('O','NYSE'),('TM','NYSE'),('ASML','NASDAQ')]:
               e=edgar.collect({'ticker':ticker,'exchange':exchange})
               annual=e.get('annual',{})
               period=max(annual,default=None)
               row=annual.get(period,{})
-              print(json.dumps({'ticker':ticker,'status':e['status'],'sic':e.get('issuer_sic'),'is_fund':e.get('issuer_is_fund'),'identity_reason':e.get('identity_reason'),'period':period,'facts':{k:row[k] for k in ('Total Revenue','Operating Income','Net Income','Diluted EPS','Basic EPS','Total Debt','Stockholders Equity') if k in row},'market_evidence':e.get('issuer_market_evidence',{})}))
+              print(json.dumps({'ticker':ticker,'status':e['status'],'sic':e.get('issuer_sic'),'is_fund':e.get('issuer_is_fund'),'identity_reason':e.get('identity_reason'),'period':period,'facts':{k:row[k] for k in ('Total Revenue','Operating Income','Net Income','Diluted EPS','Basic EPS','Total Debt','Stockholders Equity') if k in row},'market_evidence':e.get('issuer_market_evidence',{}),'annual_periods':len(annual),'quarterly_periods':len(e.get('quarterly',{}))}))
           PY
