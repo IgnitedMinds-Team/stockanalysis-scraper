@@ -54,7 +54,7 @@ def review(root):
     evidence_groups=Counter()
     error_types=Counter()
     migration_payloads=[]
-    from migration import migration_payload
+    from migration import migration_payload, reconcile_universe
     for r in rows:
         exchange,ticker=r["exchange"],r["ticker"]
         status=classify(ticker,exchange,directories)
@@ -108,7 +108,8 @@ def review(root):
                             error_types[kind if kind in allowed else "OtherError"]+=1
             except Exception:
                 verification["sec_request_error"]+=1
-    return {"reviewed":len(rows),"directory_counts":summarize(rows,directories),"reconciliation_counts":dict(reconciliation),"verification_counts":dict(verification),"recovery_plan_counts":dict(recovery_plan),"financial_preview_counts":dict(financial_preview),"evidence_groups":dict(evidence_groups),"collection_error_types":dict(error_types),"migration_payloads_validated":len(migration_payloads)}
+    reconciled=reconcile_universe((root/"universe.xlsx").read_bytes(),migration_payloads)
+    return {"universe_reconciliation_validated":bool(reconciled),"reviewed":len(rows),"directory_counts":summarize(rows,directories),"reconciliation_counts":dict(reconciliation),"verification_counts":dict(verification),"recovery_plan_counts":dict(recovery_plan),"financial_preview_counts":dict(financial_preview),"evidence_groups":dict(evidence_groups),"collection_error_types":dict(error_types),"migration_payloads_validated":len(migration_payloads)}
 
 if __name__=="__main__":
     import json,sys
