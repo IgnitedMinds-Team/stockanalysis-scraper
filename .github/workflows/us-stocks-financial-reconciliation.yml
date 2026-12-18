@@ -12,7 +12,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 6ba1e012b99b2a87483d0bca2509f94756dddd29
+          ref: 38f4c3f9a4082230b19dfde3f6f0fe58fa3f274d
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
@@ -31,5 +31,5 @@ jobs:
               annual=e.get('annual',{})
               period=max(annual,default=None)
               row=annual.get(period,{})
-              print(json.dumps({'ticker':ticker,'status':e['status'],'sic':e.get('issuer_sic'),'is_fund':e.get('issuer_is_fund'),'identity_reason':e.get('identity_reason'),'period':period,'facts':{k:row[k] for k in ('Total Revenue','Operating Income','Net Income','Diluted EPS','Basic EPS','Total Debt','Stockholders Equity') if k in row},'market_evidence':e.get('issuer_market_evidence',{}),'annual_periods':len(annual),'quarterly_periods':len(e.get('quarterly',{}))}))
+              print(json.dumps({'ticker':ticker,'status':e['status'],'sic':e.get('issuer_sic'),'is_fund':e.get('issuer_is_fund'),'identity_reason':e.get('identity_reason'),'period':period,'facts':{k:row[k] for k in ('Total Revenue','Operating Income','Net Income','Diluted EPS','Basic EPS','Total Debt','Stockholders Equity') if k in row},'market_evidence':e.get('issuer_market_evidence',{}),'native_latest':{c:{'period':max(v['annual'],default=None),'facts':v['annual'].get(max(v['annual'],default=None),{})} for c,v in e.get('native_financial_evidence',{}).items()},'annual_periods':len(annual),'quarterly_periods':len(e.get('quarterly',{}))}))
           PY
