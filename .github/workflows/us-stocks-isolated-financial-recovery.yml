@@ -1,0 +1,154 @@
+name: US Stocks - Isolated Financial Recovery and Coverage Regression
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        type: choice
+        options: [regression, refresh, final_audit]
+        default: regression
+      offset:
+        type: number
+        default: 0
+      batch_size:
+        type: number
+        default: 200
+      batch_count:
+        type: number
+        default: 5
+permissions:
+  contents: read
+concurrency:
+  group: us-stock-data-recovery-20261218
+  cancel-in-progress: false
+jobs:
+  recovery:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330
+    environment: us-private-collection
+    env:
+      US_GITHUB_DATA_BRANCH: us-stock-data-recovery-20261218
+      US_ISOLATED_RECOVERY: 'true'
+      US_DATA_PROVIDER: sec
+      US_UNIVERSE_PATH: ${{ github.workspace }}/baseline/us-data/v1/universe.xlsx
+      US_COLLECTOR_BRIDGE: ${{ github.workspace }}/private-app/us-stocks/collector-bridge.js
+      EXCHANGE: All
+      MODE: full
+      OFFSET: ${{ inputs.offset }}
+      BATCH_SIZE: ${{ inputs.batch_size }}
+      BATCH_COUNT: ${{ inputs.batch_count }}
+      NODE_OPTIONS: --max-old-space-size=6144
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: b9b6cd0056f73b2afbfadf2d76664291cc251ffa
+          path: scraper
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: IgnitedMinds-Team/stockanalysis
+          ref: 6545df9f0476b17833223bfb86946fd4644fb100
+          token: ${{ secrets.US_APP_READ_TOKEN }}
+          path: private-app
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Preserve consolidated regression
+        run: |
+          python -m pip install requests openpyxl
+          (cd scraper && python -m unittest discover -s us_stocks -p 'test_*.py')
+          (cd private-app && npm install --no-audit --no-fund --no-save exceljs && node --test us-stocks/financial-consistency-v2.test.js us-stocks/regression.test.js us-stocks/github-store.test.js us-stocks/sec-ingestion.test.js us-stocks/sec-screening.test.js us-stocks/excel.test.js us-stocks/export.test.js us-stocks/combined-financial-recovery.test.js)
+      - name: Verify live public SEC samples
+        if: inputs.operation != 'final_audit'
+        env:
+          SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
+        run: |
+          python - <<'PY'
+          import json,os,sys
+          sys.path.insert(0,'scraper/us_stocks')
+          from edgar import Edgar
+          edgar=Edgar(os.environ['SEC_USER_AGENT'])
+          samples=[]
+          for ticker,exchange in [('AAPL','NASDAQ'),('GWW','NYSE'),('GKOS','NYSE'),('JPM','NYSE'),('PGR','NYSE'),('BRK.B','NYSE'),('O','NYSE'),('EXR','NYSE'),('BDJ','NYSE'),('ASML','NASDAQ'),('TM','NYSE')]:
+              sample=edgar.collect({'ticker':ticker,'exchange':exchange})
+              assert sample['status']=='ok','Sample identity not verified'
+              samples.append(sample)
+          with open(os.path.join(os.environ['RUNNER_TEMP'],'us-sec-samples.json'),'w') as f: json.dump(samples,f)
+          PY
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          import assert from 'node:assert/strict';
+          import {normalizeSEC} from './private-app/us-stocks/normalize.js';
+          const samples=JSON.parse(fs.readFileSync(process.env.RUNNER_TEMP+'/us-sec-samples.json'));
+          let recovered=0,ytd=0;
+          for(const e of samples){
+           const v=normalizeSEC(e);
+           if(e.ticker==='JPM')assert.equal(v.issuer_type,'bank');
+           if(e.ticker==='PGR')assert.equal(v.issuer_type,'insurance');
+           if(['O','EXR'].includes(e.ticker))assert.equal(v.issuer_type,'reit');
+           if(e.ticker==='BDJ')assert.equal(v.issuer_type,'fund');
+           if(e.ticker==='AAPL'){
+            const h=v.history.find(x=>x.period==='2026-09-26');
+            assert(h,'Apple verified FY period missing');
+            assert(Math.abs(h.debt_to_equity-80111/112093)<0.00001,'Apple verified FY borrowing reconciliation failed');
+           }
+           const available=['revenue','net_profit','eps','opm','roce','operating_return_on_capital','debt_to_equity','roa','net_interest_income','net_loan_to_deposit_ratio','insurance_claims_ratio','rental_lease_income','other_underwriting_expense'].filter(k=>Number.isFinite(v.latest?.[k]));
+           const d=v.history.filter(x=>Number.isFinite(x.debt_to_equity)).length;
+           recovered+=d;
+           const y=v.quarterly.reduce((n,h)=>n+Object.values(h.sources).filter(s=>s.derivation==='ytd_difference').length,0);
+           ytd+=y;
+           console.log(JSON.stringify({ticker:e.ticker,sector:v.issuer_type,sic:v.issuer_sic,currency:v.currency,annualDebtPeriods:d,ytdFields:y,available}));
+          }
+          assert(recovered>0,'No borrowing recovery observed');
+          assert(ytd>0,'No YTD reconstruction observed');
+          JS
+      - uses: actions/checkout@v4
+        with:
+          repository: IgnitedMinds-Team/stockanalysis
+          ref: 63de6e421b3edc784a1468b6c1ccddf46d0ea4e4
+          token: ${{ secrets.US_APP_READ_TOKEN }}
+          persist-credentials: false
+          sparse-checkout: us-data/v1
+          sparse-checkout-cone-mode: false
+          path: baseline
+      - name: Isolated full SEC collection
+        if: inputs.operation == 'refresh'
+        env:
+          SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
+          US_GITHUB_DATA_TOKEN: ${{ secrets.US_GITHUB_DATA_TOKEN }}
+          US_CHECKPOINT_PATH: ${{ runner.temp }}/us-recovery-checkpoint.json
+        run: |
+          set -euo pipefail
+          test "$US_GITHUB_DATA_BRANCH" = us-stock-data-recovery-20261218
+          test "$US_ISOLATED_RECOVERY" = true
+          test "$US_DATA_PROVIDER" = sec
+          test -z "${US_COVERAGE_ROOT:-}${US_RECOVERY_ROOT:-}"
+          test -n "$US_GITHUB_DATA_TOKEN" && test -n "$SEC_USER_AGENT" && test -f "$US_UNIVERSE_PATH"
+          export COLLECTION_ID=$(python -c 'from decimal import Decimal;import os;print("recovery-v2-o"+str(int(Decimal(os.environ["OFFSET"])))+"-s"+str(int(Decimal(os.environ["BATCH_SIZE"]))))')
+          if ! python scraper/us_stocks/collect_sequence.py > "$RUNNER_TEMP/us-recovery.log" 2>&1; then
+            grep -E '^US_(STAGE=[a-z-]+|ERROR=[A-Za-z]+|STORAGE_ERROR=[A-Z0-9_]+|RESULT completed=[0-9]+ failed=[0-9]+ total=[0-9]+|BATCH offset=[0-9]+ size=[0-9]+|RESULT_BATCH_RETRY offset=[0-9]+)$' "$RUNNER_TEMP/us-recovery.log" || true
+            echo "::error::Isolated collection failed; retry the same offset and batch size."
+            exit 1
+          fi
+          grep -E '^US_(SEQUENCE total=[0-9]+ batches=[0-9]+|BATCH offset=[0-9]+ size=[0-9]+|SEQUENCE_DONE batches=[0-9]+ next_offset=[0-9]+|RESULT completed=[0-9]+ failed=[0-9]+ total=[0-9]+|OUTCOMES identity_review=[0-9]+ incomplete=[0-9]+ errors=[0-9]+)$' "$RUNNER_TEMP/us-recovery.log" || true
+      - uses: actions/checkout@v4
+        with:
+          repository: IgnitedMinds-Team/stockanalysis
+          ref: us-stock-data-recovery-20261218
+          token: ${{ secrets.US_APP_READ_TOKEN }}
+          persist-credentials: false
+          sparse-checkout: us-data/v1
+          sparse-checkout-cone-mode: false
+          path: staged
+      - name: Compare staged and baseline coverage
+        env:
+          REQUIRE_COMPLETE: ${{ inputs.operation == 'final_audit' }}
+        run: |
+          node scraper/us_stocks/coverage_compare.mjs private-app baseline staged
+      - name: Remove private files
+        if: always()
+        run: rm -rf private-app baseline staged scraper "$RUNNER_TEMP/us-sec-samples.json" "$RUNNER_TEMP/us-recovery-checkpoint.json" "$RUNNER_TEMP/us-recovery.log"
