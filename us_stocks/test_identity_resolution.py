@@ -35,3 +35,18 @@ class IdentityResolutionTests(unittest.TestCase):
     def test_wrong_cik(self):
         self.edgar.get.return_value["cik"]="456"
         self.assertIsNone(self.edgar.cik(self.row))
+
+    def test_missing_ticker_reason(self):
+        self.edgar.alternative_index=[]
+        self.assertEqual(self.edgar.collect(self.row),
+                         {"status":"identity_unverified","identity_reason":"ticker_not_in_sec_indexes"})
+        self.edgar.get.assert_not_called()
+
+    def test_primary_exchange_conflict_reason(self):
+        self.edgar.index=[{"ticker":"ABC","cik":123,"exchange":"NYSE"}]
+        self.assertEqual(self.edgar.collect(self.row)["identity_reason"],"primary_exchange_mismatch")
+        self.edgar.get.assert_not_called()
+
+    def test_submissions_exchange_reason(self):
+        self.edgar.get.return_value["exchanges"]=["NYSE"]
+        self.assertEqual(self.edgar.collect(self.row)["identity_reason"],"submissions_ticker_exchange_mismatch")
