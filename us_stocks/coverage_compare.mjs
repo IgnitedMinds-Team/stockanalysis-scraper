@@ -6,7 +6,7 @@ const [app,baseline,staged]=process.argv.slice(2);
 if(!app||!baseline||!staged)throw Error('Three private checkout paths required');
 const {decodeShard}=await import(pathToFileURL(resolve(app,'us-stocks/github-store.js')));
 const {buildRows}=await import(pathToFileURL(resolve(app,'api/us-stocks.js')));
-const keys=['revenue','net_profit','eps','opm','roe','roce','operating_return_on_capital','debt_to_equity','roa','net_interest_income','noninterest_income','noninterest_expense','bank_unadjusted_efficiency_ratio','credit_loss_provision','net_loans','deposits','net_loan_to_deposit_ratio','loan_loss_allowance_ratio','insurance_claims_ratio','insurance_premiums','insurance_claims','insurance_acquisition_costs','other_underwriting_expense','real_estate_assets','rental_lease_income','nim','cet1_ratio','nonperforming_loan_ratio','combined_ratio','underwriting_profit','underwriting_margin','ffo','affo','noi','market_cap','cmp','pe','industry_pe','peg','identity','sic'];
+const keys=['revenue','net_profit','eps','opm','roe','roce','operating_return_on_capital','debt_to_equity','roa','net_interest_income','noninterest_income','noninterest_expense','bank_unadjusted_efficiency_ratio','credit_loss_provision','net_loans','deposits','net_loan_to_deposit_ratio','loan_loss_allowance_ratio','insurance_claims_ratio','insurance_premiums','insurance_claims','insurance_acquisition_costs','other_underwriting_expense','real_estate_assets','rental_lease_income','nim','cet1_ratio','nonperforming_loan_ratio','combined_ratio','underwriting_profit','underwriting_margin','ffo','affo','noi','market_cap','cmp','pe','industry_pe','peg','reference_price','reference_market_cap','reference_pe','reference_pb','reference_ps','reference_peg','identity','sic'];
 function load(root){
  const records=[];
  for(const ex of ['NASDAQ','NYSE']){
@@ -31,7 +31,7 @@ function full(root,r){
 function present(r,k){
  if(k==='identity')return r.identityVerified===true;
  if(k==='sic')return /^\d{4}$/.test(r.issuer_sic||'')&&r.issuer_sic!=='0000';
- return Number.isFinite(['market_cap','cmp','pe','industry_pe','peg'].includes(k)?r[k]:r.latest?.[k]);
+ return Number.isFinite((k.startsWith('reference_')||['market_cap','cmp','pe','industry_pe','peg'].includes(k))?r[k]:r.latest?.[k]);
 }
 const a=load(baseline),b=load(staged);
 if(a.map.size!==b.map.size||[...a.map.keys()].some(k=>!b.map.has(k)))throw Error('Universe changed');
