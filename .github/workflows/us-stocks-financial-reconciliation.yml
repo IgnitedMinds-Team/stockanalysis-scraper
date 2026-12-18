@@ -12,7 +12,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: f78f23b102a7aa8fe0b32d89af1ffb69d22aaec5
+          ref: fb54d0f32849b1633752e3c7c93a9e37895b8678
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
@@ -31,5 +31,5 @@ jobs:
               annual=e.get('annual',{})
               period=max(annual,default=None)
               row=annual.get(period,{})
-              print(json.dumps({'ticker':ticker,'status':e['status'],'sic':e.get('issuer_sic'),'is_fund':e.get('issuer_is_fund'),'identity_reason':e.get('identity_reason'),'period':period,'facts':{k:row[k] for k in ('Total Revenue','Operating Income','Net Income','Diluted EPS','Basic EPS','Total Debt','Stockholders Equity','Total Assets','Current Assets','Current Liabilities','Long Term Debt Current','Long Term Debt Noncurrent','Short Term Borrowings','Interest Expense','Pretax Income','Net Interest Income','Provision For Credit Losses','Insurance Premiums Earned','Insurance Claims Expense','Operating Cash Flow','Capital Expenditure') if k in row},'market_evidence':e.get('issuer_market_evidence',{}),'native_latest':{c:{'period':max(v['annual'],default=None),'facts':v['annual'].get(max(v['annual'],default=None),{})} for c,v in e.get('native_financial_evidence',{}).items()},'annual_periods':len(annual),'quarterly_periods':len(e.get('quarterly',{}))}))
+              print(json.dumps({'ticker':ticker,'status':e['status'],'sic':e.get('issuer_sic'),'is_fund':e.get('issuer_is_fund'),'identity_reason':e.get('identity_reason'),'period':period,'facts':{k:row[k] for k in ('Total Revenue','Operating Income','Net Income','Diluted EPS','Basic EPS','Total Debt','Stockholders Equity','Total Assets','Current Assets','Current Liabilities','Long Term Debt Current','Long Term Debt Noncurrent','Short Term Borrowings','Interest Expense','Income Before Tax','Net Interest Income','Provision For Credit Losses','Insurance Premiums Earned','Insurance Claims Expense','Operating Cash Flow','Capital Expenditure') if k in row},'market_evidence':e.get('issuer_market_evidence',{}),'native_latest':{c:{'period':max(v['annual'],default=None),'facts':v['annual'].get(max(v['annual'],default=None),{})} for c,v in e.get('native_financial_evidence',{}).items()},'annual_periods':len(annual),'quarterly_periods':len(e.get('quarterly',{}))}))
           PY
