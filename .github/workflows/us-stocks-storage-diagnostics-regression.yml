@@ -1,0 +1,35 @@
+name: US Stocks - Storage Diagnostics Regression
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  storage:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: us-private-regression
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: IgnitedMinds-Team/stockanalysis
+          ref: 1e30fb97169a04b0a27576f48948e2cae737be3d
+          token: ${{ secrets.US_APP_READ_TOKEN }}
+          persist-credentials: false
+          path: private-app
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Validate private storage
+        working-directory: private-app
+        run: |
+          if node --test us-stocks/github-store.test.js us-stocks/sec-ingestion.test.js > "$RUNNER_TEMP/us-diagnostics.log" 2>&1; then
+            echo "Storage diagnostics regression passed."
+          else
+            echo "::error::Storage diagnostics regression failed."
+            grep -E '^# (tests|pass|fail|cancelled|skipped|todo) [0-9]+$' "$RUNNER_TEMP/us-diagnostics.log" || true
+            exit 1
+          fi
+      - name: Clean private files
+        if: always()
+        run: rm -rf private-app "$RUNNER_TEMP/us-diagnostics.log"
