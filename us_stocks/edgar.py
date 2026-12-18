@@ -10,6 +10,7 @@ class Edgar:
         self.session = requests.Session()
         self.session.headers.update({"User-Agent":agent,"Accept":"application/json"})
         self.index = None
+        self.alternative_index = None
 
     def get(self,url):
         for attempt in range(3):
@@ -22,12 +23,42 @@ class Edgar:
             return response.json()
         raise RuntimeError("SEC temporarily unavailable")
 
+    @staticmethod
+    def ticker_key(value):
+        return str(value or "").strip().upper().replace("-",".")
+
+    @staticmethod
+    def exchange_key(value):
+        key=str(value or "").strip().upper()
+        return {"NYSEFLOOR":"NYSE","NEW YORK STOCK EXCHANGE":"NYSE",
+                "NASDAQ GLOBAL SELECT MARKET":"NASDAQ","NASDAQ GLOBAL MARKET":"NASDAQ",
+                "NASDAQ CAPITAL MARKET":"NASDAQ","NASDAQ STOCK MARKET":"NASDAQ"}.get(key,key)
+
     def cik(self,row):
         if self.index is None:
             data=self.get("https://www.sec.gov/files/company_tickers_exchange.json")
             self.index=[dict(zip(data["fields"],x)) for x in data["data"]]
-        matches={int(x["cik"]) for x in self.index if str(x.get("ticker","")).upper().replace("-",".")==row["ticker"].upper().replace("-",".") and str(x.get("exchange","")).upper()==row["exchange"]}
-        return next(iter(matches)) if len(matches)==1 else None
+        ticker=self.ticker_key(row["ticker"])
+        exchange=self.exchange_key(row["exchange"])
+        matches={int(x["cik"]) for x in self.index if self.ticker_key(x.get("ticker"))==ticker and self.exchange_key(x.get("exchange"))==exchange}
+        if len(matches)==1:
+            return next(iter(matches))
+        if matches or row.get("cross_exchange_conflict"):
+            return None
+        if self.alternative_index is None:
+            data=self.get("https://www.sec.gov/files/company_tickers.json")
+            self.alternative_index=list(data.values())
+        candidates={int(x["cik_str"]) for x in self.alternative_index if self.ticker_key(x.get("ticker"))==ticker}
+        if len(candidates)!=1:
+            return None
+        cik=next(iter(candidates))
+        sub=self.get(f"https://data.sec.gov/submissions/CIK{cik:010d}.json")
+        if int(sub.get("cik",-1))!=cik:
+            return None
+        if not any(self.ticker_key(t)==ticker and self.exchange_key(e)==exchange
+                   for t,e in zip(sub.get("tickers",[]),sub.get("exchanges",[]))):
+            return None
+        return cik
 
     def collect(self,row):
         cik=self.cik(row)
