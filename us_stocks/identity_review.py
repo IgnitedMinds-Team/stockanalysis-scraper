@@ -53,6 +53,8 @@ def review(root):
     financial_preview=Counter()
     evidence_groups=Counter()
     error_types=Counter()
+    migration_payloads=[]
+    from migration import migration_payload
     for r in rows:
         exchange,ticker=r["exchange"],r["ticker"]
         status=classify(ticker,exchange,directories)
@@ -87,6 +89,8 @@ def review(root):
                                 financial_preview["identity_changed"]+=1
                                 evidence_groups[group+"_identity_changed"]+=1
                             else:
+                                if group=="migration":
+                                    migration_payloads.append(migration_payload(r,candidate,evidence,keys))
                                 financial_preview["evidence_ready"]+=1
                                 evidence_groups[group+"_ready"]+=1
                                 evidence_groups[group+"_annual"]+=bool(evidence.get("annual"))
@@ -104,7 +108,7 @@ def review(root):
                             error_types[kind if kind in allowed else "OtherError"]+=1
             except Exception:
                 verification["sec_request_error"]+=1
-    return {"reviewed":len(rows),"directory_counts":summarize(rows,directories),"reconciliation_counts":dict(reconciliation),"verification_counts":dict(verification),"recovery_plan_counts":dict(recovery_plan),"financial_preview_counts":dict(financial_preview),"evidence_groups":dict(evidence_groups),"collection_error_types":dict(error_types)}
+    return {"reviewed":len(rows),"directory_counts":summarize(rows,directories),"reconciliation_counts":dict(reconciliation),"verification_counts":dict(verification),"recovery_plan_counts":dict(recovery_plan),"financial_preview_counts":dict(financial_preview),"evidence_groups":dict(evidence_groups),"collection_error_types":dict(error_types),"migration_payloads_validated":len(migration_payloads)}
 
 if __name__=="__main__":
     import json,sys
