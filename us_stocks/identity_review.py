@@ -50,6 +50,7 @@ def review(root):
     agent=Edgar(os.environ["SEC_USER_AGENT"])
     verification=Counter()
     recovery_plan=Counter()
+    financial_preview=Counter()
     for r in rows:
         exchange,ticker=r["exchange"],r["ticker"]
         status=classify(ticker,exchange,directories)
@@ -74,9 +75,19 @@ def review(root):
                     verification["sec_pair_verified" if valid else "sec_pair_mismatch"]+=1
                     if valid:
                         recovery_plan["same_exchange_refresh" if candidate["exchange"]==exchange else "new_exchange_record_requires_migration"]+=1
+                        try:
+                            evidence=agent.collect(candidate)
+                            if evidence.get("status")!="ok" or evidence.get("cik")!=cik:
+                                financial_preview["identity_changed"]+=1
+                            else:
+                                financial_preview["evidence_ready"]+=1
+                                financial_preview["annual_available"]+=bool(evidence.get("annual"))
+                                financial_preview["quarterly_available"]+=bool(evidence.get("quarterly"))
+                        except Exception:
+                            financial_preview["collection_error"]+=1
             except Exception:
                 verification["sec_request_error"]+=1
-    return {"reviewed":len(rows),"directory_counts":summarize(rows,directories),"reconciliation_counts":dict(reconciliation),"verification_counts":dict(verification),"recovery_plan_counts":dict(recovery_plan)}
+    return {"reviewed":len(rows),"directory_counts":summarize(rows,directories),"reconciliation_counts":dict(reconciliation),"verification_counts":dict(verification),"recovery_plan_counts":dict(recovery_plan),"financial_preview_counts":dict(financial_preview)}
 
 if __name__=="__main__":
     import json,sys
