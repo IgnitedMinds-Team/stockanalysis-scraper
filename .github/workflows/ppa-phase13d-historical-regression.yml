@@ -1,0 +1,73 @@
+name: PPA Phase 13D Historical Booking Regression
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: IgnitedMinds-Team/stockanalysis
+          ref: 338405d9e28ff93006be46383a345cda5b6edab5
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Install test dependencies
+        run: npm install --no-save --package-lock=false exceljs@4.4.0 playwright@1.58.2
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: IgnitedMinds-Team/stockanalysis
+          ref: a1922021c53ac0b430ec3263ac44760a258c5ebd
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          persist-credentials: false
+          path: baseline-checkout
+      - name: Compare baseline failures
+        shell: bash
+        run: |
+          ln -s "$PWD/node_modules" baseline-checkout/node_modules
+          cd baseline-checkout
+          for name in test-portfolio-browser.mjs test-portfolio-decisions.mjs test-portfolio-post-listing.mjs test-ppa-release.mjs; do
+            if node "scripts/$name" > /tmp/ppa-baseline.log 2>&1; then
+              echo "BASELINE PASS $name"
+            else
+              echo "BASELINE FAIL $name"
+              python3 -c 'import re,sys; s=open(sys.argv[1],errors="replace").read(); print("DIAGNOSTIC failed TAP cases:",",".join(re.findall(r"^not ok (\d+)\b",s,re.M)) or "none"); print("DIAGNOSTIC error types:",",".join(sorted(set(re.findall(r"\b(?:AssertionError|TypeError|ReferenceError|SyntaxError|TimeoutError|Error \[ERR_[A-Z_]+\]|ERR_[A-Z_]+|MODULE_NOT_FOUND)\b",s)))) or "other"); print("DIAGNOSTIC source lines:",",".join(sorted(set(re.findall(r"(?:scripts/|lib/)([a-zA-Z0-9_-]+\.(?:mjs|js):\d+:\d+)",s)))) or "none"); print("DIAGNOSTIC browser stage:",",".join(re.findall(r"PPA_AUDIT_FAILED:(startup|upload|mapping|analysis failure guard|successful analysis|portfolio export)",s)) or "none")' /tmp/ppa-baseline.log
+            fi
+            rm -f /tmp/ppa-baseline.log
+          done
+      - name: Run private regression suite
+        shell: bash
+        run: |
+          failed=0
+          for test in scripts/test-portfolio-*.mjs scripts/test-ppa-*.mjs research/ppa/*.test.mjs; do
+            if node "$test" > /tmp/ppa-test.log 2>&1; then
+              echo "PASS $(basename "$test")" | tee -a "$GITHUB_STEP_SUMMARY"
+            else
+              echo "FAIL $(basename "$test")" | tee -a "$GITHUB_STEP_SUMMARY"
+              python3 -c 'import re,sys; s=open(sys.argv[1],errors="replace").read(); print("DIAGNOSTIC failed TAP cases:",",".join(re.findall(r"^not ok (\d+)\b",s,re.M)) or "none"); print("DIAGNOSTIC error types:",",".join(sorted(set(re.findall(r"\b(?:AssertionError|TypeError|ReferenceError|SyntaxError|TimeoutError|Error \[ERR_[A-Z_]+\]|ERR_[A-Z_]+|MODULE_NOT_FOUND)\b",s)))) or "other"); print("DIAGNOSTIC source lines:",",".join(sorted(set(re.findall(r"(?:scripts/|lib/)([a-zA-Z0-9_-]+\.(?:mjs|js):\d+:\d+)",s)))) or "none"); print("DIAGNOSTIC browser stage:",",".join(re.findall(r"PPA_AUDIT_FAILED:(startup|upload|mapping|analysis failure guard|successful analysis|portfolio export)",s)) or "none")' /tmp/ppa-test.log
+              failed=1
+            fi
+            if [[ "$test" == */test-portfolio-decisions.mjs ]]; then
+              python3 -c 'import re,sys; s=open(sys.argv[1],errors="replace").read(); allowed="Hold|Sell|Partial Institutional Decision|Average|Add more|Hold To Recover|Good|Poor|Review required"; print("\n".join("DECISION "+k+"="+v for k,v in re.findall(r"\"(expected|actual|quality)\"\s*:\s*\"("+allowed+r")\"",s)))' /tmp/ppa-test.log || true
+            fi
+            rm -f /tmp/ppa-test.log
+          done
+          exit "$failed"
+      - name: Generate synthetic Excel previews
+        env:
+          PPA_SYNTHETIC_PREVIEW: '1'
+        run: node scripts/test-ppa-experimental-export.mjs
+      - name: Retain synthetic workbooks
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ppa-layout-preview
+          path: ppa-layout-preview/*.xlsx
+          if-no-files-found: error
+          retention-days: 7
