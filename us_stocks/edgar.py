@@ -112,6 +112,8 @@ TAGS={
  "Income Before Tax":("USD",("IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest",)),
  "Interest Expense":("USD",("InterestExpense","InterestAndDebtExpense")),
  "Income Tax Expense":("USD",("IncomeTaxExpenseBenefit",)),
+ "Noninterest Income":("USD",("NoninterestIncome",)),
+ "Noninterest Expense":("USD",("NoninterestExpense",)),
  "Net Interest Income":("USD",("InterestIncomeExpenseNet",)),
  "Provision For Credit Losses":("USD",("ProvisionForLoanLeaseAndOtherLosses",)),
  "Rental Lease Income":("USD",("OperatingLeaseLeaseIncome",)),
