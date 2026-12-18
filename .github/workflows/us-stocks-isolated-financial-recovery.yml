@@ -24,7 +24,41 @@ concurrency:
   group: us-stock-data-recovery-20261218
   cancel-in-progress: false
 jobs:
+  reference_index:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    environment: us-private-collection
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: c30f07e8f6ddb45252d3e3f6277fb5ab925bf130
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build dated public SEC reference price index (no database writes)
+        env:
+          SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
+        run: |
+          python -m pip install requests
+          python us_stocks/sec_reference_prices.py "$RUNNER_TEMP/reference-price-index.json"
+      - name: Validate Apple reference consensus and coverage
+        run: |
+          python - <<'PY'
+          import os,json
+          with open(os.path.join(os.environ['RUNNER_TEMP'],'reference-price-index.json')) as f: data=json.load(f)
+          a=data.get('NASDAQ|AAPL')
+          assert len(data)>0 and a and a['as_of']=='2026-09-30' and abs(a['price']-333.02)<0.10, 'SEC reference coverage or Apple closing-price benchmark not verified'
+          print(json.dumps({'reference_price_count':len(data),'apple_reference_date':a['as_of'],'apple_reference_price':a['price'],'apple_agreeing_filers':a['agreeing_filers']}))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sec-public-reference-price-index
+          path: ${{ runner.temp }}/reference-price-index.json
+          retention-days: 7
   recovery:
+    needs: reference_index
     if: github.ref == 'refs/heads/main'
     strategy:
       max-parallel: 1
@@ -38,6 +72,7 @@ jobs:
       US_GITHUB_DATA_BRANCH: us-stock-data-recovery-20261218
       US_ISOLATED_RECOVERY: 'true'
       US_DATA_PROVIDER: sec
+      US_REFERENCE_INDEX_PATH: ${{ runner.temp }}/public-reference/reference-price-index.json
       US_UNIVERSE_PATH: ${{ github.workspace }}/baseline/us-data/v1/universe.xlsx
       US_COLLECTOR_BRIDGE: ${{ github.workspace }}/private-app/us-stocks/collector-bridge.js
       EXCHANGE: All
@@ -49,13 +84,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: b58b3f5764ebe59b5d1279d1fc5b91c77157a651
+          ref: c30f07e8f6ddb45252d3e3f6277fb5ab925bf130
           path: scraper
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
           repository: IgnitedMinds-Team/stockanalysis
-          ref: 90ceb07a9fbbe01eca00eb7643a196fa26ba39e3
+          ref: 407db40b8b6461764c65d2903124be745401181a
           token: ${{ secrets.US_APP_READ_TOKEN }}
           path: private-app
           persist-credentials: false
@@ -65,11 +100,15 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - uses: actions/download-artifact@v4
+        with:
+          name: sec-public-reference-price-index
+          path: ${{ runner.temp }}/public-reference
       - name: Preserve consolidated regression
         run: |
           python -m pip install requests openpyxl
           (cd scraper && python -m unittest discover -s us_stocks -p 'test_*.py')
-          (cd private-app && npm install --no-audit --no-fund --no-save exceljs && node --test us-stocks/financial-consistency-v2.test.js us-stocks/regression.test.js us-stocks/github-store.test.js us-stocks/sec-ingestion.test.js us-stocks/sec-screening.test.js us-stocks/excel.test.js us-stocks/export.test.js us-stocks/combined-financial-recovery.test.js)
+          (cd private-app && npm install --no-audit --no-fund --no-save exceljs && node --test us-stocks/financial-consistency-v2.test.js us-stocks/regression.test.js us-stocks/github-store.test.js us-stocks/sec-ingestion.test.js us-stocks/sec-screening.test.js us-stocks/excel.test.js us-stocks/export.test.js us-stocks/combined-financial-recovery.test.js us-stocks/reference-valuation.test.js)
       - name: Verify live public SEC samples
         if: inputs.operation != 'final_audit'
         env:
@@ -102,6 +141,9 @@ jobs:
            if(e.ticker==='AAPL'){
             const h=v.history.find(x=>x.period==='2026-09-26');
             assert(h,'Apple verified FY period missing');
+            assert(Math.abs(v.reference_price-333.02)<0.10,'Apple historical reference price not verified');
+            assert(v.reference_market_cap>0,'Apple historical market-cap estimate not verified');
+            assert.equal(v.cmp,null);assert.equal(v.market_cap,null);
             assert(Math.abs(h.debt_to_equity-80111/112093)<0.00001,'Apple verified FY borrowing reconciliation failed');
            }
            const fy=v.history.find(x=>x.period==='2025-12-31');
@@ -113,7 +155,7 @@ jobs:
            recovered+=d;
            const y=v.quarterly.reduce((n,h)=>n+Object.values(h.sources).filter(s=>s.derivation==='ytd_difference').length,0);
            ytd+=y;
-           console.log(JSON.stringify({ticker:e.ticker,sector:v.issuer_type,sic:v.issuer_sic,currency:v.currency,annualDebtPeriods:d,ytdFields:y,available}));
+           console.log(JSON.stringify({ticker:e.ticker,sector:v.issuer_type,sic:v.issuer_sic,currency:v.currency,annualDebtPeriods:d,ytdFields:y,referencePrice:v.reference_price??null,referenceDate:v.reference_price_as_of??null,referenceMarketCap:v.reference_market_cap??null,available}));
           }
           assert(recovered>0,'No borrowing recovery observed');
           assert(ytd>0,'No YTD reconstruction observed');
@@ -179,13 +221,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: b58b3f5764ebe59b5d1279d1fc5b91c77157a651
+          ref: c30f07e8f6ddb45252d3e3f6277fb5ab925bf130
           path: scraper
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
           repository: IgnitedMinds-Team/stockanalysis
-          ref: 90ceb07a9fbbe01eca00eb7643a196fa26ba39e3
+          ref: 407db40b8b6461764c65d2903124be745401181a
           token: ${{ secrets.US_APP_READ_TOKEN }}
           path: private-app
           persist-credentials: false
