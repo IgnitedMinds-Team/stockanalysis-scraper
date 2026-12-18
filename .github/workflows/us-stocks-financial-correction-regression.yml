@@ -1,0 +1,45 @@
+name: US Stocks - Financial Correction Regression
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  regression:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    environment: us-private-regression
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 18af68fccfb1f46a7a3a11815829a5e79a0b2fd7
+          persist-credentials: false
+          path: scraper
+      - uses: actions/checkout@v4
+        with:
+          repository: IgnitedMinds-Team/stockanalysis
+          ref: 5a76fb10bd626e8ee31dcb04657c6641a1bc829e
+          token: ${{ secrets.US_APP_READ_TOKEN }}
+          persist-credentials: false
+          path: private-app
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: SEC extraction regression
+        working-directory: scraper
+        run: |
+          python -m pip install requests openpyxl
+          python -m unittest discover -s us_stocks -p 'test_*.py'
+      - name: Install application dependencies
+        working-directory: private-app
+        run: npm ci --no-audit --no-fund
+      - name: Financial and storage regression
+        working-directory: private-app
+        run: |
+          node --test us-stocks/financial-consistency-v2.test.js us-stocks/regression.test.js us-stocks/github-store.test.js us-stocks/sec-ingestion.test.js us-stocks/sec-screening.test.js us-stocks/excel.test.js us-stocks/export.test.js
+      - name: Cleanup
+        if: always()
+        run: rm -rf private-app scraper
