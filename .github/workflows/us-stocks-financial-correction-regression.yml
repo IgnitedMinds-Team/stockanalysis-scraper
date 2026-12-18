@@ -12,13 +12,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 4367f1cff0200b98815d6c25e5ace72fb347e7d5
+          ref: f78f23b102a7aa8fe0b32d89af1ffb69d22aaec5
           persist-credentials: false
           path: scraper
       - uses: actions/checkout@v4
         with:
           repository: IgnitedMinds-Team/stockanalysis
-          ref: 4631b3614553835f4b45cf1e725c8559575d74cc
+          ref: 64019f24a9bce92013cb0fbd4b57022c25934e43
           token: ${{ secrets.US_APP_READ_TOKEN }}
           persist-credentials: false
           path: private-app
