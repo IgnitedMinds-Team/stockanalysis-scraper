@@ -206,6 +206,9 @@ def main():
         raw=response.content
     print("US_STAGE=universe-parse",flush=True)
     rows=universe(raw,os.getenv("EXCHANGE","All"))
+    if os.getenv("US_RECOVERY_ROOT"):
+        from recovery import recovery_rows
+        rows=recovery_rows(rows,os.environ["US_RECOVERY_ROOT"])
     size=int(os.getenv("BATCH_SIZE","50")); offset=int(os.getenv("OFFSET","0"))
     if not 1<=size<=200 or offset<0: raise ValueError("Invalid batch")
     batch=rows[offset:offset+size]
