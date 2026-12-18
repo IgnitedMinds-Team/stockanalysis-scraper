@@ -1,0 +1,35 @@
+name: US Stocks - Targeted Financial Reconciliation
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  reconcile:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: us-private-collection
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 18af68fccfb1f46a7a3a11815829a5e79a0b2fd7
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install requests
+      - name: Read public SEC evidence for sample issuers
+        env:
+          SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
+        run: |
+          PYTHONPATH=us_stocks python - <<'PY'
+          import os,json
+          from edgar import Edgar
+          edgar=Edgar(os.environ['SEC_USER_AGENT'])
+          for ticker,exchange in [('EXR','NYSE'),('GWW','NYSE'),('GKOS','NYSE'),('ARL','NYSE'),('BDJ','NYSE'),('JPM','NYSE'),('AAPL','NASDAQ'),('BIPC','NYSE')]:
+              e=edgar.collect({'ticker':ticker,'exchange':exchange})
+              annual=e.get('annual',{})
+              period=max(annual,default=None)
+              row=annual.get(period,{})
+              print(json.dumps({'ticker':ticker,'status':e['status'],'sic':e.get('issuer_sic'),'period':period,'facts':{k:row[k] for k in ('Total Revenue','Operating Income','Net Income','Diluted EPS','Basic EPS','Total Debt','Stockholders Equity') if k in row},'market_evidence':e.get('issuer_market_evidence',{})}))
+          PY
