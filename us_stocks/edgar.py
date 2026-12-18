@@ -95,7 +95,7 @@ class Edgar:
         if not any(self.ticker_key(t)==self.ticker_key(row["ticker"]) and self.exchange_key(e)==self.exchange_key(row["exchange"]) for t,e in zip(sub.get("tickers",[]),sub.get("exchanges",[]))):
             raise ValueError("SEC ticker mismatch")
         return {"status":"ok","cik":cik,"ticker":row["ticker"],"exchange":row["exchange"],"source":facts_url,"submissions_source":sub_url,
-                "annual":annual_facts(facts),"quarterly":quarterly_facts(facts),"issuer_sic":sub.get("sic"),"issuer_sic_description":sub.get("sicDescription"),"filings":recent_filings(sub,cik)}
+                "annual":annual_facts(facts),"quarterly":quarterly_facts(facts),"issuer_market_evidence":issuer_market_evidence(facts),"issuer_sic":sub.get("sic"),"issuer_sic_description":sub.get("sicDescription"),"filings":recent_filings(sub,cik)}
 
 # Only consolidated, standard US-GAAP facts in matching units.
 TAGS={
@@ -181,6 +181,30 @@ def period_facts(body,quarterly=False):
         dates={end for end,row in out.items() if any(k not in INSTANT for k in row)}
         out={end:row for end,row in out.items() if end in dates}
     return dict(sorted(out.items()))
+
+def issuer_market_evidence(body):
+    """Reported observations, never a current quote or market capitalization."""
+    out={}
+    dei=body.get("facts",{}).get("dei",{})
+    for label,tag,unit in (("shares_outstanding","EntityCommonStockSharesOutstanding","shares"),("public_float","EntityPublicFloat","USD")):
+        candidates=[]
+        for x in dei.get(tag,{}).get("units",{}).get(unit,[]):
+            try:
+                end=date.fromisoformat(x["end"]); filed=date.fromisoformat(x["filed"])
+                if x.get("start") or not end<=filed<=date.today(): continue
+                if x.get("form") not in ("10-K","10-K/A","10-Q","10-Q/A","20-F","40-F"): continue
+                v=x["val"]
+                if isinstance(v,bool) or not isinstance(v,(int,float)) or not math.isfinite(v) or v<=0: continue
+                if not re.fullmatch(r"\d{10}-\d{2}-\d{6}",x["accn"]): continue
+                candidates.append({"value":v,"unit":unit,"tag":tag,"end":x["end"],"filed":x["filed"],"accession":x["accn"]})
+            except (KeyError,ValueError,TypeError,OverflowError):
+                continue
+        if candidates:
+            latest=max((x["end"],x["filed"]) for x in candidates)
+            selected=[x for x in candidates if (x["end"],x["filed"])==latest]
+            if len({x["value"] for x in selected})==1:
+                out[label]=selected[0]
+    return out
 
 def annual_facts(body):
     return period_facts(body)
