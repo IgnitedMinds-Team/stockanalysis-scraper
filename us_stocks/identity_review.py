@@ -1,0 +1,54 @@
+import csv,io
+from collections import Counter
+
+def directory(raw, exchange):
+    rows={}
+    for row in csv.DictReader(io.StringIO(raw),delimiter="|"):
+        ticker=(row.get("Symbol") if exchange=="NASDAQ" else row.get("ACT Symbol")) or ""
+        if not ticker or ticker.startswith("File Creation Time") or row.get("Test Issue")=="Y": continue
+        if exchange=="NYSE" and row.get("Exchange")!="N": continue
+        rows[ticker.strip().upper()]={"etf":row.get("ETF")=="Y","name":row.get("Security Name","")}
+    return rows
+
+def classify(ticker,exchange,directories):
+    other="NYSE" if exchange=="NASDAQ" else "NASDAQ"
+    current=directories[exchange].get(ticker)
+    if current:
+        return "listed_etf" if current["etf"] else "listed_non_etf"
+    if ticker in directories[other]: return "other_exchange_directory"
+    return "absent_from_directory"
+
+def summarize(rows,directories):
+    return dict(Counter(classify(r["ticker"],r["exchange"],directories) for r in rows))
+
+def live_directories():
+    import requests
+    base="https://www.nasdaqtrader.com/dynamic/SymDir/"
+    result={}
+    for exchange,name in (("NASDAQ","nasdaqlisted.txt"),("NYSE","otherlisted.txt")):
+        response=requests.get(base+name,timeout=60,allow_redirects=False)
+        response.raise_for_status()
+        if response.status_code!=200: raise ValueError("Directory response invalid")
+        raw=response.text
+        if "File Creation Time:" not in raw: raise ValueError("Directory footer missing")
+        result[exchange]=directory(raw,exchange)
+        if len(result[exchange])<500: raise ValueError("Directory unexpectedly small")
+    return result
+
+def review(root):
+    import json
+    from pathlib import Path
+    from collect import universe
+    from recovery import recovery_rows
+    root=Path(root)
+    rows=recovery_rows(universe((root/"universe.xlsx").read_bytes(),"All"),root)
+    directories=live_directories()
+    return {"reviewed":len(rows),"directory_counts":summarize(rows,directories)}
+
+if __name__=="__main__":
+    import json,sys
+    try:
+        print(json.dumps(review(sys.argv[1]),sort_keys=True))
+    except Exception:
+        print("US_IDENTITY_REVIEW_ERROR")
+        sys.exit(1)
