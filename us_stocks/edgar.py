@@ -95,7 +95,7 @@ class Edgar:
         if not any(self.ticker_key(t)==self.ticker_key(row["ticker"]) and self.exchange_key(e)==self.exchange_key(row["exchange"]) for t,e in zip(sub.get("tickers",[]),sub.get("exchanges",[]))):
             raise ValueError("SEC ticker mismatch")
         return {"status":"ok","cik":cik,"ticker":row["ticker"],"exchange":row["exchange"],"source":facts_url,"submissions_source":sub_url,
-                "annual":annual_facts(facts),"quarterly":quarterly_facts(facts),"issuer_market_evidence":issuer_market_evidence(facts),"issuer_is_fund":any(form in ("N-CSR","N-CSRS","N-CEN","N-2","N-2/A") for form in sub.get("filings",{}).get("recent",{}).get("form",[])),"issuer_sic":sub.get("sic"),"issuer_sic_description":sub.get("sicDescription"),"filings":recent_filings(sub,cik)}
+                "annual":annual_facts(facts),"quarterly":quarterly_facts(facts),"native_financial_evidence":native_financial_evidence(facts),"issuer_market_evidence":issuer_market_evidence(facts),"issuer_is_fund":any(form in ("N-CSR","N-CSRS","N-CEN","N-2","N-2/A") for form in sub.get("filings",{}).get("recent",{}).get("form",[])),"issuer_sic":sub.get("sic"),"issuer_sic_description":sub.get("sicDescription"),"filings":recent_filings(sub,cik)}
 
 # Only consolidated, standard US-GAAP facts in matching units.
 TAGS={
@@ -138,16 +138,18 @@ IFRS_TAGS={
  "Financing Cash Flow":("CashFlowsFromUsedInFinancingActivities",),
  "Capital Expenditure":("PurchaseOfPropertyPlantAndEquipment",)
 }
-def period_facts(body,quarterly=False):
+def period_facts(body,quarterly=False,currency="USD"):
     all_facts=body.get("facts",{})
     taxonomy=all_facts.get("us-gaap",{})
     tag_map=TAGS
     if not taxonomy:
         taxonomy=all_facts.get("ifrs-full",{})
         tag_map={label:(TAGS[label][0],tags) for label,tags in IFRS_TAGS.items()}
+    # Retain native-currency evidence separately from the existing USD contract.
     out={}
     forms=("10-Q","10-Q/A","10-K","10-K/A","20-F","20-F/A","40-F","40-F/A","6-K") if quarterly else ("10-K","10-K/A","20-F","20-F/A","40-F","40-F/A")
     for label,(unit,tags) in tag_map.items():
+        unit=unit.replace("USD",currency)
         by_end={}
         for tag in tags:
             for x in taxonomy.get(tag,{}).get("units",{}).get(unit,[]):
@@ -220,3 +222,13 @@ def recent_filings(sub,cik):
         if form not in ("10-K","10-Q","8-K","20-F","40-F","40-F/A","6-K") or not re.fullmatch(r"\d{10}-\d{2}-\d{6}",acc) or not re.fullmatch(r"[A-Za-z0-9_.-]+",doc): continue
         out.append({"form":form,"filed":day,"source":f"https://www.sec.gov/Archives/edgar/data/{cik}/{acc.replace('-','')}/{doc}"})
     return sorted(out,key=lambda x:x["filed"],reverse=True)[:20]
+
+
+def native_financial_evidence(body):
+    """Separate native-currency facts; never relabel them USD or infer FX."""
+    tax=body.get("facts",{})
+    taxonomy=tax.get("us-gaap") or tax.get("ifrs-full",{})
+    currencies=set()
+    for tag in ("Revenues","SalesRevenueNet","RevenueFromContractWithCustomerExcludingAssessedTax","Revenue"):
+        currencies.update(u for u in taxonomy.get(tag,{}).get("units",{}) if re.fullmatch(r"[A-Z]{3}",u) and u!="USD")
+    return {c:{"annual":period_facts(body,currency=c),"quarterly":period_facts(body,quarterly=True,currency=c)} for c in sorted(currencies)}
