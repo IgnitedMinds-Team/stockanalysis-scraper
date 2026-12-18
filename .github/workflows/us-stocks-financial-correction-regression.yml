@@ -12,7 +12,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 6ba1e012b99b2a87483d0bca2509f94756dddd29
+          ref: 38f4c3f9a4082230b19dfde3f6f0fe58fa3f274d
           persist-credentials: false
           path: scraper
       - uses: actions/checkout@v4
