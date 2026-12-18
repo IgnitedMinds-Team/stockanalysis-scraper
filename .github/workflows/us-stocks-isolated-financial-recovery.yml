@@ -72,7 +72,7 @@ jobs:
       US_GITHUB_DATA_BRANCH: us-stock-data-recovery-20261218
       US_ISOLATED_RECOVERY: 'true'
       US_DATA_PROVIDER: sec
-      US_REFERENCE_INDEX_PATH: ${{ runner.temp }}/public-reference/reference-price-index.json
+      US_REFERENCE_INDEX_PATH: ${{ github.workspace }}/public-reference/reference-price-index.json
       US_UNIVERSE_PATH: ${{ github.workspace }}/baseline/us-data/v1/universe.xlsx
       US_COLLECTOR_BRIDGE: ${{ github.workspace }}/private-app/us-stocks/collector-bridge.js
       EXCHANGE: All
@@ -103,7 +103,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: sec-public-reference-price-index
-          path: ${{ runner.temp }}/public-reference
+          path: ${{ github.workspace }}/public-reference
       - name: Preserve consolidated regression
         run: |
           python -m pip install requests openpyxl
