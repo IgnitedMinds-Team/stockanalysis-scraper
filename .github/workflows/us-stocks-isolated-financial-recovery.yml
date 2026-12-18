@@ -41,13 +41,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: b9b6cd0056f73b2afbfadf2d76664291cc251ffa
+          ref: 846b3c39e6ecc1b7be934084e883118234cec7cd
           path: scraper
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
           repository: IgnitedMinds-Team/stockanalysis
-          ref: 6545df9f0476b17833223bfb86946fd4644fb100
+          ref: 2f0ae5664a42b259591c7d24404553f972995590
           token: ${{ secrets.US_APP_READ_TOKEN }}
           path: private-app
           persist-credentials: false
@@ -96,7 +96,7 @@ jobs:
             assert(h,'Apple verified FY period missing');
             assert(Math.abs(h.debt_to_equity-80111/112093)<0.00001,'Apple verified FY borrowing reconciliation failed');
            }
-           const available=['revenue','net_profit','eps','opm','roce','operating_return_on_capital','debt_to_equity','roa','net_interest_income','net_loan_to_deposit_ratio','insurance_claims_ratio','rental_lease_income','other_underwriting_expense'].filter(k=>Number.isFinite(v.latest?.[k]));
+           const available=['revenue','net_profit','eps','opm','roce','operating_return_on_capital','debt_to_equity','roa','net_interest_income','net_loan_to_deposit_ratio','insurance_claims_ratio','bank_unadjusted_efficiency_ratio','rental_lease_income','other_underwriting_expense'].filter(k=>Number.isFinite(v.latest?.[k]));
            const d=v.history.filter(x=>Number.isFinite(x.debt_to_equity)).length;
            recovered+=d;
            const y=v.quarterly.reduce((n,h)=>n+Object.values(h.sources).filter(s=>s.derivation==='ytd_difference').length,0);
@@ -148,7 +148,7 @@ jobs:
         env:
           REQUIRE_COMPLETE: ${{ inputs.operation == 'final_audit' }}
         run: |
-          node scraper/us_stocks/coverage_compare.mjs private-app baseline staged
+          node scraper/us_stocks/coverage_compare.mjs private-app baseline staged 2> "$RUNNER_TEMP/us-audit-error.log" || { echo '::error::Coverage gate failed; inspect aggregate counts above.'; exit 1; }
       - name: Remove private files
         if: always()
-        run: rm -rf private-app baseline staged scraper "$RUNNER_TEMP/us-sec-samples.json" "$RUNNER_TEMP/us-recovery-checkpoint.json" "$RUNNER_TEMP/us-recovery.log"
+        run: rm -rf private-app baseline staged scraper "$RUNNER_TEMP/us-sec-samples.json" "$RUNNER_TEMP/us-recovery-checkpoint.json" "$RUNNER_TEMP/us-recovery.log" "$RUNNER_TEMP/us-audit-error.log"
