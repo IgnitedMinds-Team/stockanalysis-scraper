@@ -12,13 +12,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: fb54d0f32849b1633752e3c7c93a9e37895b8678
+          ref: e0ee1e66f002328cb240e14f79d4e3f83af7113e
           persist-credentials: false
           path: scraper
       - uses: actions/checkout@v4
         with:
           repository: IgnitedMinds-Team/stockanalysis
-          ref: b57a49a9735e52a3614bf51a5c690039b60ede28
+          ref: bf3692626502c0f9df9743482da34091056c9fbf
           token: ${{ secrets.US_APP_READ_TOKEN }}
           persist-credentials: false
           path: private-app
@@ -39,7 +39,139 @@ jobs:
       - name: Financial and storage regression
         working-directory: private-app
         run: |
-          node --test us-stocks/financial-consistency-v2.test.js us-stocks/regression.test.js us-stocks/github-store.test.js us-stocks/sec-ingestion.test.js us-stocks/sec-screening.test.js us-stocks/excel.test.js us-stocks/export.test.js
+          node --test us-stocks/financial-consistency-v2.test.js us-stocks/regression.test.js us-stocks/github-store.test.js us-stocks/sec-ingestion.test.js us-stocks/sec-screening.test.js us-stocks/excel.test.js us-stocks/export.test.js us-stocks/combined-financial-recovery.test.js
       - name: Cleanup
         if: always()
         run: rm -rf private-app scraper
+  audit:
+    needs: regression
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    environment: us-private-collection
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: IgnitedMinds-Team/stockanalysis
+          ref: bf3692626502c0f9df9743482da34091056c9fbf
+          token: ${{ secrets.US_APP_READ_TOKEN }}
+          persist-credentials: false
+          path: private-app
+      - uses: actions/checkout@v4
+        with:
+          repository: IgnitedMinds-Team/stockanalysis
+          ref: us-stock-data
+          token: ${{ secrets.US_APP_READ_TOKEN }}
+          persist-credentials: false
+          sparse-checkout: us-data/v1
+          sparse-checkout-cone-mode: false
+          path: private-data
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Evaluate stored evidence without writing data
+        run: |
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          import {decodeShard} from './private-app/us-stocks/github-store.js';
+          import {buildRows} from './private-app/api/us-stocks.js';
+          const records=[];
+          for(const ex of ['NASDAQ','NYSE']){
+            const dir='private-data/us-data/v1/index/'+ex;
+            for(const f of fs.readdirSync(dir).filter(x=>x.endsWith('.json'))){
+              const shard=decodeShard(JSON.parse(fs.readFileSync(dir+'/'+f,'utf8')));
+              if(!Array.isArray(shard.records))throw Error('Invalid shard');
+              records.push(...shard.records);
+            }
+          }
+          const rows=buildRows(records);
+          if(rows.length!==records.length||!rows.length)throw Error('Missing or duplicate security records');
+          const counts={};
+          for(const record of records){
+            const sic=record.secEvidence?.issuer_sic;
+            const k=/^\d{4}$/.test(String(sic||''))?'stored_sic_present':'stored_sic_missing';
+            counts[k]=(counts[k]||0)+1;
+          }
+          const inc=k=>counts[k]=(counts[k]||0)+1;
+          for(const r of rows){
+            inc('exchange:'+r.exchange);inc('decision:'+r.screen.overall);inc('sector:'+ (r.issuer_type||'unknown'));
+            if(r.identityVerified)inc('identity_verified');
+            if(r.rank!=null)inc('ranked');
+            if(r.quarterly?.some(q=>Object.values(q.sources||{}).some(s=>s.derivation==='ytd_difference')))inc('quarterly_ytd_reconstructed');
+            if(r.currency)inc('currency:'+r.currency);
+            for(const k of ['revenue','net_profit','eps','opm','roe','roce','operating_return_on_capital','debt_to_equity','roa','net_interest_income','insurance_claims_ratio','net_loan_to_deposit_ratio','loan_loss_allowance_ratio','insurance_acquisition_costs','real_estate_assets'])if(Number.isFinite(r.latest?.[k]))inc('available:'+k);
+            for(const k of ['market_cap','cmp','pe','industry_pe','peg'])if(Number.isFinite(r[k]))inc('available:'+k);
+            for(const round of r.screen.rounds)for(const c of round?.checks||[])if(c.kind==='unknown')inc('unknown:'+c.id);
+          }
+          console.log(JSON.stringify({total:rows.length,counts}));
+          JS
+      - name: Remove private files
+        if: always()
+        run: rm -rf private-app private-data
+  sample:
+    needs: regression
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: us-private-collection
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: e0ee1e66f002328cb240e14f79d4e3f83af7113e
+          persist-credentials: false
+          path: scraper
+      - uses: actions/checkout@v4
+        with:
+          repository: IgnitedMinds-Team/stockanalysis
+          ref: bf3692626502c0f9df9743482da34091056c9fbf
+          token: ${{ secrets.US_APP_READ_TOKEN }}
+          persist-credentials: false
+          path: private-app
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: pip install requests
+      - name: Fetch public SEC sample without writing the database
+        env:
+          SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
+        run: |
+          PYTHONPATH=scraper/us_stocks python - <<'PY'
+          import json,os
+          from edgar import Edgar
+          edgar=Edgar(os.environ['SEC_USER_AGENT'])
+          rows=[]
+          for ticker,exchange in [('AAPL','NASDAQ'),('GWW','NYSE'),('GKOS','NYSE'),('JPM','NYSE'),('PGR','NYSE'),('BRK.B','NYSE'),('O','NYSE'),('EXR','NYSE'),('BDJ','NYSE'),('ASML','NASDAQ'),('TM','NYSE')]:
+              rows.append(edgar.collect({'ticker':ticker,'exchange':exchange}))
+          with open('sample-evidence.json','w') as f: json.dump(rows,f)
+          PY
+      - name: Validate end-to-end normalization and coverage on public sample
+        run: |
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          import assert from 'node:assert/strict';
+          import {normalizeSEC} from './private-app/us-stocks/normalize.js';
+          const rows=JSON.parse(fs.readFileSync('sample-evidence.json','utf8'));
+          let verified=0;
+          for(const e of rows){
+            if(e.status!=='ok')continue;
+            verified++;
+            const n=normalizeSEC(e);
+            const native=Object.values(n.native_financials||{}).filter(x=>x.latest?.revenue!=null);
+            const v=native.length===1&&(!n.latest?.revenue||native[0].latest.period>n.latest.period)?native[0]:n;
+            const l=v.latest||{};
+            const derived=v.quarterly.flatMap(q=>Object.entries(q.sources||{}).filter(([,s])=>s.derivation==='ytd_difference'));
+            for(const [k,s] of derived){assert.ok(!['eps','basic_eps','diluted_shares'].includes(k));assert.equal(s.inputs.length,2);}
+            assert.equal(v.cmp,null);assert.equal(v.market_cap,null);
+            if(e.ticker==='JPM')assert.equal(v.issuer_type,'bank');
+            if(e.ticker==='O')assert.equal(v.issuer_type,'reit');
+            if(e.ticker==='PGR')assert.equal(v.issuer_type,'insurance');
+            console.log(JSON.stringify({ticker:e.ticker,sector:v.issuer_type,currency:v.currency,annual:v.history.length,quarterly:v.quarterly.length,ytd_fields:derived.length,available:['revenue','opm','roce','operating_return_on_capital','debt_to_equity','roa','net_interest_income','net_loan_to_deposit_ratio','loan_loss_allowance_ratio','insurance_claims_ratio','real_estate_assets'].filter(k=>Number.isFinite(l[k]))}));
+          }
+          assert.ok(verified>=8,'Too few verified SEC sample issuers');
+          JS
+      - name: Cleanup private files
+        if: always()
+        run: rm -rf private-app scraper sample-evidence.json
