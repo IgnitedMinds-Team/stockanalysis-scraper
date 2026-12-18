@@ -1,6 +1,6 @@
 """SEC public filings supplement. Never infer sentiment from filing metadata."""
 import os, time, re, math
-from datetime import date
+from datetime import date, timedelta
 import requests
 
 class Edgar:
@@ -95,58 +95,109 @@ class Edgar:
         if not any(self.ticker_key(t)==self.ticker_key(row["ticker"]) and self.exchange_key(e)==self.exchange_key(row["exchange"]) for t,e in zip(sub.get("tickers",[]),sub.get("exchanges",[]))):
             raise ValueError("SEC ticker mismatch")
         return {"status":"ok","cik":cik,"ticker":row["ticker"],"exchange":row["exchange"],"source":facts_url,"submissions_source":sub_url,
-                "annual":annual_facts(facts),"quarterly":quarterly_facts(facts),"filings":recent_filings(sub,cik)}
+                "annual":annual_facts(facts),"quarterly":quarterly_facts(facts),"native_financial_evidence":native_financial_evidence(facts),"issuer_market_evidence":issuer_market_evidence(facts),"issuer_is_fund":any(form in ("N-CSR","N-CSRS","N-CEN","N-2","N-2/A") for form in sub.get("filings",{}).get("recent",{}).get("form",[])),"issuer_sic":sub.get("sic"),"issuer_sic_description":sub.get("sicDescription"),"filings":recent_filings(sub,cik)}
 
 # Only consolidated, standard US-GAAP facts in matching units.
 TAGS={
- "Total Revenue":("USD",("RevenueFromContractWithCustomerExcludingAssessedTax","Revenues","SalesRevenueNet")),
+ "Total Revenue":("USD",("Revenues","SalesRevenueNet","RevenueFromContractWithCustomerExcludingAssessedTax")),
  "Net Income":("USD",("NetIncomeLoss",)),
  "Diluted EPS":("USD/shares",("EarningsPerShareDiluted",)),
  "Basic EPS":("USD/shares",("EarningsPerShareBasic",)),
  "Operating Income":("USD",("OperatingIncomeLoss",)),
  "Gross Profit":("USD",("GrossProfit",)),
  "Income Before Tax":("USD",("IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest",)),
- "Interest Expense":("USD",("InterestExpense",)),
+ "Interest Expense":("USD",("InterestExpense","InterestAndDebtExpense")),
  "Income Tax Expense":("USD",("IncomeTaxExpenseBenefit",)),
+ "Net Interest Income":("USD",("InterestIncomeExpenseNet",)),
+ "Provision For Credit Losses":("USD",("ProvisionForLoanLeaseAndOtherLosses",)),
+ "Insurance Premiums Earned":("USD",("PremiumsEarnedNet",)),
+ "Insurance Claims Expense":("USD",("PolicyholderBenefitsAndClaimsIncurredNet",)),
  "Total Assets":("USD",("Assets",)),
  "Current Assets":("USD",("AssetsCurrent",)),
  "Total Liabilities":("USD",("Liabilities",)),
  "Current Liabilities":("USD",("LiabilitiesCurrent",)),
  "Stockholders Equity":("USD",("StockholdersEquity",)),
  "Cash And Cash Equivalents":("USD",("CashAndCashEquivalentsAtCarryingValue",)),
+ "Total Debt":("USD",("LongTermDebtAndShortTermBorrowings",)),
+ "Current Debt":("USD",("DebtCurrent",)),
  "Long Term Debt Current":("USD",("LongTermDebtCurrent",)),
  "Long Term Debt Noncurrent":("USD",("LongTermDebtNoncurrent",)),
  "Short Term Borrowings":("USD",("ShortTermBorrowings",)),
+ "Net Loans":("USD",("LoansAndLeasesReceivableNetReportedAmount",)),
+ "Gross Loans":("USD",("LoansAndLeasesReceivableBeforeFeesGross",)),
+ "Loan Loss Allowance":("USD",("LoansAndLeasesReceivableAllowance",)),
+ "Deposits":("USD",("Deposits",)),
+ "Insurance Acquisition Costs":("USD",("DeferredPolicyAcquisitionCosts",)),
+ "Real Estate Assets":("USD",("RealEstateInvestmentPropertyNet",)),
  "Operating Cash Flow":("USD",("NetCashProvidedByUsedInOperatingActivities",)),
  "Investing Cash Flow":("USD",("NetCashProvidedByUsedInInvestingActivities",)),
  "Financing Cash Flow":("USD",("NetCashProvidedByUsedInFinancingActivities",)),
  "Capital Expenditure":("USD",("PaymentsToAcquirePropertyPlantAndEquipment",)),
  "Diluted Weighted Average Shares":("shares",("WeightedAverageNumberOfDilutedSharesOutstanding",))
 }
-INSTANT={"Total Assets","Current Assets","Total Liabilities","Current Liabilities","Stockholders Equity","Cash And Cash Equivalents","Long Term Debt Current","Long Term Debt Noncurrent","Short Term Borrowings"}
+INSTANT={"Current Debt","Net Loans","Gross Loans","Loan Loss Allowance","Deposits","Insurance Acquisition Costs","Real Estate Assets","Total Debt","Total Assets","Current Assets","Total Liabilities","Current Liabilities","Stockholders Equity","Cash And Cash Equivalents","Long Term Debt Current","Long Term Debt Noncurrent","Short Term Borrowings"}
 IFRS_TAGS={
  "Total Revenue":("Revenue",), "Net Income":("ProfitLossAttributableToOwnersOfParent",),
+ "Income Before Tax":("ProfitLossBeforeTax",), "Interest Expense":("InterestExpense",),
  "Basic EPS":("BasicEarningsLossPerShare",), "Diluted EPS":("DilutedEarningsLossPerShare",),
  "Operating Income":("ProfitLossFromOperatingActivities",), "Gross Profit":("GrossProfit",),
  "Total Assets":("Assets",), "Current Assets":("CurrentAssets",),
  "Total Liabilities":("Liabilities",), "Current Liabilities":("CurrentLiabilities",),
  "Stockholders Equity":("EquityAttributableToOwnersOfParent",),
+ "Current Debt":("CurrentBorrowings",), "Long Term Debt Noncurrent":("NoncurrentBorrowings",),
  "Cash And Cash Equivalents":("CashAndCashEquivalents",),
  "Operating Cash Flow":("CashFlowsFromUsedInOperatingActivities",),
  "Investing Cash Flow":("CashFlowsFromUsedInInvestingActivities",),
  "Financing Cash Flow":("CashFlowsFromUsedInFinancingActivities",),
  "Capital Expenditure":("PurchaseOfPropertyPlantAndEquipment",)
 }
-def period_facts(body,quarterly=False):
+def reconstruct_quarters(entries, tag, unit, forms):
+    """Same-tag/unit fiscal YTD differences; retain both original filing observations."""
+    valid=[]
+    for x in entries:
+        try:
+            start,end,filed=(date.fromisoformat(x[k]) for k in ("start","end","filed"))
+            if x.get("form") not in forms or not start<end<=filed<=date.today(): continue
+            if not re.fullmatch(r"\d{10}-\d{2}-\d{6}",x["accn"]): continue
+            if isinstance(x["val"],bool) or not isinstance(x["val"],(int,float)) or not math.isfinite(x["val"]): continue
+        except (KeyError,ValueError,TypeError,OverflowError):
+            continue
+        valid.append((start,end,filed,x))
+    def record(v):
+        a,b,f,x=v
+        return dict(value=x["val"],tag=tag,unit=unit,start=a.isoformat(),end=b.isoformat(),filed=f.isoformat(),accession=x["accn"],form=x["form"])
+    out={}
+    for current in valid:
+        start,end,filed,x=current
+        duration=(end-start).days
+        # Do not subtract from a standalone quarter; cumulative Q2/Q3/FY only.
+        if not 140<=duration<=430: continue
+        priors=[p for p in valid if p[0]==start and 70<=(end-p[1]).days-1<=110 and p[2]<=filed]
+        if not priors: continue
+        latest=max(p[2] for p in priors)
+        priors=[p for p in priors if p[2]==latest]
+        if len({(p[1],p[3]["val"],p[3]["accn"]) for p in priors})!=1: continue
+        prior=priors[0]
+        if len({v[3]["val"] for v in valid if v[:3]==current[:3]})!=1: continue
+        a,b=record(current),record(prior)
+        q={**a,"start":(prior[1]+timedelta(days=1)).isoformat(),"value":a["value"]-b["value"],"derivation":"ytd_difference","inputs":[a,b]}
+        if not math.isfinite(q["value"]): continue
+        key=q["end"]
+        if key not in out or q["filed"]>out[key]["filed"]: out[key]=q
+    return out
+
+def period_facts(body,quarterly=False,currency="USD",taxonomy_name=None):
     all_facts=body.get("facts",{})
     taxonomy=all_facts.get("us-gaap",{})
     tag_map=TAGS
-    if not taxonomy:
+    if taxonomy_name=="ifrs-full" or (taxonomy_name is None and not taxonomy):
         taxonomy=all_facts.get("ifrs-full",{})
         tag_map={label:(TAGS[label][0],tags) for label,tags in IFRS_TAGS.items()}
+    # Retain native-currency evidence separately from the existing USD contract.
     out={}
     forms=("10-Q","10-Q/A","10-K","10-K/A","20-F","20-F/A","40-F","40-F/A","6-K") if quarterly else ("10-K","10-K/A","20-F","20-F/A","40-F","40-F/A")
     for label,(unit,tags) in tag_map.items():
+        unit=unit.replace("USD",currency)
         by_end={}
         for tag in tags:
             for x in taxonomy.get(tag,{}).get("units",{}).get(unit,[]):
@@ -174,6 +225,12 @@ def period_facts(body,quarterly=False):
                 old=by_end.get(key)
                 if old is None or (old["tag"]==tag and x["filed"]>old["filed"]):
                     by_end[key]={"value":x["val"],"tag":tag,"unit":unit,"filed":x["filed"],"accession":x["accn"],"form":x["form"],"start":x.get("start"),"end":key}
+        if quarterly and label not in INSTANT and unit==currency:
+            # SEC reports many cash flows only cumulatively. EPS, weighted-average shares,
+            # balance sheet facts and ratios are not additive.
+            for tag in tags:
+                for end,derived in reconstruct_quarters(taxonomy.get(tag,{}).get("units",{}).get(unit,[]),tag,unit,forms).items():
+                    by_end.setdefault(end,derived)
         for end,x in sorted(by_end.items())[-(12 if quarterly else 6):]:
             out.setdefault(end,{})[label]=x
     # Anchor annual balance-sheet observations to reported full-year income periods.
@@ -181,6 +238,30 @@ def period_facts(body,quarterly=False):
         dates={end for end,row in out.items() if any(k not in INSTANT for k in row)}
         out={end:row for end,row in out.items() if end in dates}
     return dict(sorted(out.items()))
+
+def issuer_market_evidence(body):
+    """Reported observations, never a current quote or market capitalization."""
+    out={}
+    dei=body.get("facts",{}).get("dei",{})
+    for label,tag,unit in (("shares_outstanding","EntityCommonStockSharesOutstanding","shares"),("public_float","EntityPublicFloat","USD")):
+        candidates=[]
+        for x in dei.get(tag,{}).get("units",{}).get(unit,[]):
+            try:
+                end=date.fromisoformat(x["end"]); filed=date.fromisoformat(x["filed"])
+                if x.get("start") or not end<=filed<=date.today(): continue
+                if x.get("form") not in ("10-K","10-K/A","10-Q","10-Q/A","20-F","40-F"): continue
+                v=x["val"]
+                if isinstance(v,bool) or not isinstance(v,(int,float)) or not math.isfinite(v) or v<=0: continue
+                if not re.fullmatch(r"\d{10}-\d{2}-\d{6}",x["accn"]): continue
+                candidates.append({"value":v,"unit":unit,"tag":tag,"end":x["end"],"filed":x["filed"],"accession":x["accn"]})
+            except (KeyError,ValueError,TypeError,OverflowError):
+                continue
+        if candidates:
+            latest=max((x["end"],x["filed"]) for x in candidates)
+            selected=[x for x in candidates if (x["end"],x["filed"])==latest]
+            if len({x["value"] for x in selected})==1:
+                out[label]=selected[0]
+    return out
 
 def annual_facts(body):
     return period_facts(body)
@@ -195,3 +276,26 @@ def recent_filings(sub,cik):
         if form not in ("10-K","10-Q","8-K","20-F","40-F","40-F/A","6-K") or not re.fullmatch(r"\d{10}-\d{2}-\d{6}",acc) or not re.fullmatch(r"[A-Za-z0-9_.-]+",doc): continue
         out.append({"form":form,"filed":day,"source":f"https://www.sec.gov/Archives/edgar/data/{cik}/{acc.replace('-','')}/{doc}"})
     return sorted(out,key=lambda x:x["filed"],reverse=True)[:20]
+
+
+def native_financial_evidence(body):
+    """Separate native-currency facts; never relabel them USD or infer FX."""
+    tax=body.get("facts",{})
+    currencies=set()
+    taxonomies=[tax.get(k,{}) for k in ("us-gaap","ifrs-full")]
+    for tag in ("Revenues","SalesRevenueNet","RevenueFromContractWithCustomerExcludingAssessedTax","Revenue"):
+        for taxonomy in taxonomies:
+            currencies.update(u for u in taxonomy.get(tag,{}).get("units",{}) if re.fullmatch(r"[A-Z]{3}",u) and u!="USD")
+    out={}
+    for c in sorted(currencies):
+        candidates=[]
+        for name in ("us-gaap","ifrs-full"):
+            if not tax.get(name): continue
+            a=period_facts(body,currency=c,taxonomy_name=name)
+            q=period_facts(body,quarterly=True,currency=c,taxonomy_name=name)
+            core=[p for p,row in a.items() if "Total Revenue" in row and "Net Income" in row]
+            candidates.append((max(core,default=""),name,a,q))
+        if candidates:
+            _,name,a,q=max(candidates,key=lambda x:x[0])
+            out[c]={"annual":a,"quarterly":q,"taxonomy":name}
+    return out
