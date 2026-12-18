@@ -95,11 +95,11 @@ class Edgar:
         if not any(self.ticker_key(t)==self.ticker_key(row["ticker"]) and self.exchange_key(e)==self.exchange_key(row["exchange"]) for t,e in zip(sub.get("tickers",[]),sub.get("exchanges",[]))):
             raise ValueError("SEC ticker mismatch")
         return {"status":"ok","cik":cik,"ticker":row["ticker"],"exchange":row["exchange"],"source":facts_url,"submissions_source":sub_url,
-                "annual":annual_facts(facts),"quarterly":quarterly_facts(facts),"filings":recent_filings(sub,cik)}
+                "annual":annual_facts(facts),"quarterly":quarterly_facts(facts),"issuer_sic":sub.get("sic"),"issuer_sic_description":sub.get("sicDescription"),"filings":recent_filings(sub,cik)}
 
 # Only consolidated, standard US-GAAP facts in matching units.
 TAGS={
- "Total Revenue":("USD",("RevenueFromContractWithCustomerExcludingAssessedTax","Revenues","SalesRevenueNet")),
+ "Total Revenue":("USD",("Revenues","SalesRevenueNet","RevenueFromContractWithCustomerExcludingAssessedTax")),
  "Net Income":("USD",("NetIncomeLoss",)),
  "Diluted EPS":("USD/shares",("EarningsPerShareDiluted",)),
  "Basic EPS":("USD/shares",("EarningsPerShareBasic",)),
