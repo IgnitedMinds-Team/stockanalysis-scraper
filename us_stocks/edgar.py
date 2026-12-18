@@ -87,9 +87,11 @@ class Edgar:
             # A listed issuer may have submissions but no structured companyfacts.
             # Retain verified identity and filings; do not fabricate financial facts.
             facts={"cik":cik,"facts":{}}
-        if int(facts.get("cik",-1))!=cik or int(sub.get("cik",-1))!=cik:
-            raise ValueError("SEC identity mismatch")
-        if row["ticker"].upper().replace("-",".") not in {str(t).upper().replace("-",".") for t in sub.get("tickers",[])}:
+        if int(sub.get("cik",-1))!=cik:
+            raise ValueError("SEC submissions identity mismatch")
+        if int(facts.get("cik",-1))!=cik:
+            raise ValueError("SEC companyfacts identity mismatch")
+        if not any(self.ticker_key(t)==self.ticker_key(row["ticker"]) and self.exchange_key(e)==self.exchange_key(row["exchange"]) for t,e in zip(sub.get("tickers",[]),sub.get("exchanges",[]))):
             raise ValueError("SEC ticker mismatch")
         return {"status":"ok","cik":cik,"ticker":row["ticker"],"exchange":row["exchange"],"source":facts_url,"submissions_source":sub_url,
                 "annual":annual_facts(facts),"quarterly":quarterly_facts(facts),"filings":recent_filings(sub,cik)}
