@@ -45,6 +45,10 @@ def review(root):
     directories=live_directories()
     keys={(r["exchange"],r["ticker"]) for r in universe((root/"universe.xlsx").read_bytes(),"All")}
     reconciliation=Counter()
+    import os
+    from edgar import Edgar
+    agent=Edgar(os.environ["SEC_USER_AGENT"])
+    verification=Counter()
     for r in rows:
         exchange,ticker=r["exchange"],r["ticker"]
         status=classify(ticker,exchange,directories)
@@ -57,7 +61,19 @@ def review(root):
             else:
                 status="other_exchange_new_identity_candidate"
         reconciliation[status]+=1
-    return {"reviewed":len(rows),"directory_counts":summarize(rows,directories),"reconciliation_counts":dict(reconciliation)}
+        if status in ("listed_non_etf","other_exchange_new_identity_candidate"):
+            candidate=dict(r,exchange=other if status=="other_exchange_new_identity_candidate" else exchange,cross_exchange_conflict=False)
+            try:
+                cik=agent.cik(candidate)
+                if cik is None:
+                    verification["sec_unresolved"]+=1
+                else:
+                    sub=agent.get(f"https://data.sec.gov/submissions/CIK{cik:010d}.json")
+                    valid=int(sub.get("cik",-1))==cik and any(agent.ticker_key(t)==agent.ticker_key(ticker) and agent.exchange_key(e)==candidate["exchange"] for t,e in zip(sub.get("tickers",[]),sub.get("exchanges",[])))
+                    verification["sec_pair_verified" if valid else "sec_pair_mismatch"]+=1
+            except Exception:
+                verification["sec_request_error"]+=1
+    return {"reviewed":len(rows),"directory_counts":summarize(rows,directories),"reconciliation_counts":dict(reconciliation),"verification_counts":dict(verification)}
 
 if __name__=="__main__":
     import json,sys
