@@ -206,7 +206,10 @@ def main():
         raw=response.content
     print("US_STAGE=universe-parse",flush=True)
     rows=universe(raw,os.getenv("EXCHANGE","All"))
-    if os.getenv("US_RECOVERY_ROOT"):
+    if os.getenv("US_COVERAGE_ROOT"):
+        from recovery import coverage_rows
+        rows=coverage_rows(rows,os.environ["US_COVERAGE_ROOT"])
+    elif os.getenv("US_RECOVERY_ROOT"):
         from recovery import recovery_rows
         rows=recovery_rows(rows,os.environ["US_RECOVERY_ROOT"])
     size=int(os.getenv("BATCH_SIZE","50")); offset=int(os.getenv("OFFSET","0"))

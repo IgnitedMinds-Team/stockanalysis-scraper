@@ -1,0 +1,100 @@
+name: US Stocks - Financial Coverage Refresh
+on:
+  workflow_dispatch:
+    inputs:
+      exchange:
+        type: choice
+        options: [All, NASDAQ, NYSE]
+        default: All
+      mode:
+        type: choice
+        options: [validate, full, fundamentals, research]
+        default: full
+      batch_size:
+        type: number
+        default: 200
+      batch_count:
+        description: 'Sequential batches per run (1–5)'
+        type: number
+        default: 3
+      offset:
+        type: number
+        default: 0
+      collection_id:
+        description: 'New unique ID for each coverage snapshot; do not reuse'
+        type: string
+        required: true
+permissions:
+  contents: read
+concurrency:
+  group: us-stocks-collection
+  cancel-in-progress: false
+jobs:
+  collect:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    environment: us-private-collection
+    env:
+      US_COLLECTOR_BRIDGE: ${{ github.workspace }}/private-app/us-stocks/collector-bridge.js
+      US_UNIVERSE_PATH: ${{ github.workspace }}/private-data/us-data/v1/universe.xlsx
+      US_DATA_PROVIDER: sec
+      US_COVERAGE_ROOT: ${{ github.workspace }}/private-data/us-data/v1
+      SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
+      EXCHANGE: ${{ inputs.exchange }}
+      MODE: ${{ inputs.mode }}
+      BATCH_SIZE: ${{ inputs.batch_size }}
+      BATCH_COUNT: ${{ inputs.batch_count || 1 }}
+      OFFSET: ${{ inputs.offset }}
+      COLLECTION_ID: ${{ inputs.collection_id }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Require full financial refresh
+        run: 'test "$EXCHANGE" = All && test "$MODE" = full'
+      - name: Validate collection ID
+        shell: bash
+        run: '[[ "$COLLECTION_ID" =~ ^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$ ]]'
+      - uses: actions/checkout@v4
+        with:
+          repository: IgnitedMinds-Team/stockanalysis
+          ref: main
+          token: ${{ secrets.US_APP_READ_TOKEN }}
+          persist-credentials: false
+          path: private-app
+      - uses: actions/checkout@v4
+        with:
+          repository: IgnitedMinds-Team/stockanalysis
+          ref: us-stock-data
+          token: ${{ secrets.US_APP_READ_TOKEN }}
+          persist-credentials: false
+          sparse-checkout: us-data/v1
+          sparse-checkout-cone-mode: false
+          path: private-data
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r us_stocks/requirements.txt
+      - run: python -m unittest discover -s us_stocks -p 'test_*.py'
+      - name: Collect and publish privately
+        env:
+          US_GITHUB_DATA_TOKEN: ${{ secrets.US_GITHUB_DATA_TOKEN }}
+          US_CHECKPOINT_PATH: ${{ runner.temp }}/us-checkpoint.json
+        run: |
+          test -n "$US_GITHUB_DATA_TOKEN" || { echo "::error::Missing collection write credential"; exit 1; }
+          test -n "$SEC_USER_AGENT" || { echo "::error::Missing SEC contact identification"; exit 1; }
+          test -f "$US_UNIVERSE_PATH" || { echo "::error::Private universe workbook missing"; exit 1; }
+          if ! python us_stocks/collect_sequence.py > "$RUNNER_TEMP/us-collection.log" 2>&1; then
+            grep -E '^US_STAGE=(universe-parse|checkpoint-read|sec-contact-validation|collection|publication|checkpoint-write)$|^US_STORAGE_ERROR=(SHARD_SIZE|RECORD_SIZE|HTTP_(401|403|404|409|422|429|500|502|503|504)|RECORD_VALIDATION|CHECKPOINT_MISMATCH|INDEX_RACE|TIMEOUT|OTHER)$|^US_ERROR=(ValueError|RuntimeError|KeyError|FileNotFoundError|PermissionError|HTTPError|JSONDecodeError|TimeoutError|TypeError|OSError|OtherError)$|^US_SEQUENCE total=[0-9]+ batches=[0-9]+$|^US_BATCH offset=[0-9]+ size=[0-9]+$|^US_SEQUENCE_DONE batches=[0-9]+ next_offset=[0-9]+$|^US_RESULT completed=[0-9]+ failed=[0-9]+ total=[0-9]+$|^US_OUTCOMES identity_review=[0-9]+ incomplete=[0-9]+ errors=[0-9]+$' "$RUNNER_TEMP/us-collection.log" || true
+            echo "::error::Private collection failed; see sanitized stages above."
+            exit 1
+          fi
+          grep -E '^US_SEQUENCE total=[0-9]+ batches=[0-9]+$|^US_BATCH offset=[0-9]+ size=[0-9]+$|^US_SEQUENCE_DONE batches=[0-9]+ next_offset=[0-9]+$|^US_RESULT completed=[0-9]+ failed=[0-9]+ total=[0-9]+$|^US_OUTCOMES identity_review=[0-9]+ incomplete=[0-9]+ errors=[0-9]+$' "$RUNNER_TEMP/us-collection.log" || true
+          echo "Private collection completed."
+      - name: Remove private files
+        if: always()
+        run: rm -rf private-app private-data "$RUNNER_TEMP/us-collection.log" "$RUNNER_TEMP/us-checkpoint.json"
