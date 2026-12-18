@@ -95,25 +95,30 @@ class Edgar:
         if not any(self.ticker_key(t)==self.ticker_key(row["ticker"]) and self.exchange_key(e)==self.exchange_key(row["exchange"]) for t,e in zip(sub.get("tickers",[]),sub.get("exchanges",[]))):
             raise ValueError("SEC ticker mismatch")
         return {"status":"ok","cik":cik,"ticker":row["ticker"],"exchange":row["exchange"],"source":facts_url,"submissions_source":sub_url,
-                "annual":annual_facts(facts),"quarterly":quarterly_facts(facts),"filings":recent_filings(sub,cik)}
+                "annual":annual_facts(facts),"quarterly":quarterly_facts(facts),"native_financial_evidence":native_financial_evidence(facts),"issuer_market_evidence":issuer_market_evidence(facts),"issuer_is_fund":any(form in ("N-CSR","N-CSRS","N-CEN","N-2","N-2/A") for form in sub.get("filings",{}).get("recent",{}).get("form",[])),"issuer_sic":sub.get("sic"),"issuer_sic_description":sub.get("sicDescription"),"filings":recent_filings(sub,cik)}
 
 # Only consolidated, standard US-GAAP facts in matching units.
 TAGS={
- "Total Revenue":("USD",("RevenueFromContractWithCustomerExcludingAssessedTax","Revenues","SalesRevenueNet")),
+ "Total Revenue":("USD",("Revenues","SalesRevenueNet","RevenueFromContractWithCustomerExcludingAssessedTax")),
  "Net Income":("USD",("NetIncomeLoss",)),
  "Diluted EPS":("USD/shares",("EarningsPerShareDiluted",)),
  "Basic EPS":("USD/shares",("EarningsPerShareBasic",)),
  "Operating Income":("USD",("OperatingIncomeLoss",)),
  "Gross Profit":("USD",("GrossProfit",)),
  "Income Before Tax":("USD",("IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest",)),
- "Interest Expense":("USD",("InterestExpense",)),
+ "Interest Expense":("USD",("InterestExpense","InterestAndDebtExpense")),
  "Income Tax Expense":("USD",("IncomeTaxExpenseBenefit",)),
+ "Net Interest Income":("USD",("InterestIncomeExpenseNet",)),
+ "Provision For Credit Losses":("USD",("ProvisionForLoanLeaseAndOtherLosses",)),
+ "Insurance Premiums Earned":("USD",("PremiumsEarnedNet",)),
+ "Insurance Claims Expense":("USD",("PolicyholderBenefitsAndClaimsIncurredNet",)),
  "Total Assets":("USD",("Assets",)),
  "Current Assets":("USD",("AssetsCurrent",)),
  "Total Liabilities":("USD",("Liabilities",)),
  "Current Liabilities":("USD",("LiabilitiesCurrent",)),
  "Stockholders Equity":("USD",("StockholdersEquity",)),
  "Cash And Cash Equivalents":("USD",("CashAndCashEquivalentsAtCarryingValue",)),
+ "Total Debt":("USD",("LongTermDebtAndShortTermBorrowings",)),
  "Long Term Debt Current":("USD",("LongTermDebtCurrent",)),
  "Long Term Debt Noncurrent":("USD",("LongTermDebtNoncurrent",)),
  "Short Term Borrowings":("USD",("ShortTermBorrowings",)),
@@ -123,9 +128,10 @@ TAGS={
  "Capital Expenditure":("USD",("PaymentsToAcquirePropertyPlantAndEquipment",)),
  "Diluted Weighted Average Shares":("shares",("WeightedAverageNumberOfDilutedSharesOutstanding",))
 }
-INSTANT={"Total Assets","Current Assets","Total Liabilities","Current Liabilities","Stockholders Equity","Cash And Cash Equivalents","Long Term Debt Current","Long Term Debt Noncurrent","Short Term Borrowings"}
+INSTANT={"Total Debt","Total Assets","Current Assets","Total Liabilities","Current Liabilities","Stockholders Equity","Cash And Cash Equivalents","Long Term Debt Current","Long Term Debt Noncurrent","Short Term Borrowings"}
 IFRS_TAGS={
  "Total Revenue":("Revenue",), "Net Income":("ProfitLossAttributableToOwnersOfParent",),
+ "Income Before Tax":("ProfitLossBeforeTax",), "Interest Expense":("InterestExpense",),
  "Basic EPS":("BasicEarningsLossPerShare",), "Diluted EPS":("DilutedEarningsLossPerShare",),
  "Operating Income":("ProfitLossFromOperatingActivities",), "Gross Profit":("GrossProfit",),
  "Total Assets":("Assets",), "Current Assets":("CurrentAssets",),
@@ -137,16 +143,18 @@ IFRS_TAGS={
  "Financing Cash Flow":("CashFlowsFromUsedInFinancingActivities",),
  "Capital Expenditure":("PurchaseOfPropertyPlantAndEquipment",)
 }
-def period_facts(body,quarterly=False):
+def period_facts(body,quarterly=False,currency="USD",taxonomy_name=None):
     all_facts=body.get("facts",{})
     taxonomy=all_facts.get("us-gaap",{})
     tag_map=TAGS
-    if not taxonomy:
+    if taxonomy_name=="ifrs-full" or not taxonomy:
         taxonomy=all_facts.get("ifrs-full",{})
         tag_map={label:(TAGS[label][0],tags) for label,tags in IFRS_TAGS.items()}
+    # Retain native-currency evidence separately from the existing USD contract.
     out={}
     forms=("10-Q","10-Q/A","10-K","10-K/A","20-F","20-F/A","40-F","40-F/A","6-K") if quarterly else ("10-K","10-K/A","20-F","20-F/A","40-F","40-F/A")
     for label,(unit,tags) in tag_map.items():
+        unit=unit.replace("USD",currency)
         by_end={}
         for tag in tags:
             for x in taxonomy.get(tag,{}).get("units",{}).get(unit,[]):
@@ -182,6 +190,30 @@ def period_facts(body,quarterly=False):
         out={end:row for end,row in out.items() if end in dates}
     return dict(sorted(out.items()))
 
+def issuer_market_evidence(body):
+    """Reported observations, never a current quote or market capitalization."""
+    out={}
+    dei=body.get("facts",{}).get("dei",{})
+    for label,tag,unit in (("shares_outstanding","EntityCommonStockSharesOutstanding","shares"),("public_float","EntityPublicFloat","USD")):
+        candidates=[]
+        for x in dei.get(tag,{}).get("units",{}).get(unit,[]):
+            try:
+                end=date.fromisoformat(x["end"]); filed=date.fromisoformat(x["filed"])
+                if x.get("start") or not end<=filed<=date.today(): continue
+                if x.get("form") not in ("10-K","10-K/A","10-Q","10-Q/A","20-F","40-F"): continue
+                v=x["val"]
+                if isinstance(v,bool) or not isinstance(v,(int,float)) or not math.isfinite(v) or v<=0: continue
+                if not re.fullmatch(r"\d{10}-\d{2}-\d{6}",x["accn"]): continue
+                candidates.append({"value":v,"unit":unit,"tag":tag,"end":x["end"],"filed":x["filed"],"accession":x["accn"]})
+            except (KeyError,ValueError,TypeError,OverflowError):
+                continue
+        if candidates:
+            latest=max((x["end"],x["filed"]) for x in candidates)
+            selected=[x for x in candidates if (x["end"],x["filed"])==latest]
+            if len({x["value"] for x in selected})==1:
+                out[label]=selected[0]
+    return out
+
 def annual_facts(body):
     return period_facts(body)
 
@@ -195,3 +227,26 @@ def recent_filings(sub,cik):
         if form not in ("10-K","10-Q","8-K","20-F","40-F","40-F/A","6-K") or not re.fullmatch(r"\d{10}-\d{2}-\d{6}",acc) or not re.fullmatch(r"[A-Za-z0-9_.-]+",doc): continue
         out.append({"form":form,"filed":day,"source":f"https://www.sec.gov/Archives/edgar/data/{cik}/{acc.replace('-','')}/{doc}"})
     return sorted(out,key=lambda x:x["filed"],reverse=True)[:20]
+
+
+def native_financial_evidence(body):
+    """Separate native-currency facts; never relabel them USD or infer FX."""
+    tax=body.get("facts",{})
+    currencies=set()
+    taxonomies=[tax.get(k,{}) for k in ("us-gaap","ifrs-full")]
+    for tag in ("Revenues","SalesRevenueNet","RevenueFromContractWithCustomerExcludingAssessedTax","Revenue"):
+        for taxonomy in taxonomies:
+            currencies.update(u for u in taxonomy.get(tag,{}).get("units",{}) if re.fullmatch(r"[A-Z]{3}",u) and u!="USD")
+    out={}
+    for c in sorted(currencies):
+        candidates=[]
+        for name in ("us-gaap","ifrs-full"):
+            if not tax.get(name): continue
+            a=period_facts(body,currency=c,taxonomy_name=name)
+            q=period_facts(body,quarterly=True,currency=c,taxonomy_name=name)
+            core=[p for p,row in a.items() if "Total Revenue" in row and "Net Income" in row]
+            candidates.append((max(core,default=""),name,a,q))
+        if candidates:
+            _,name,a,q=max(candidates,key=lambda x:x[0])
+            out[c]={"annual":a,"quarterly":q,"taxonomy":name}
+    return out
