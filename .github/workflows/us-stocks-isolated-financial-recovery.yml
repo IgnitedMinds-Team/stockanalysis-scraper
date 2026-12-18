@@ -1,10 +1,13 @@
 name: US Stocks - Isolated Financial Recovery and Coverage Regression
 on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/us-stocks-isolated-financial-recovery.yml']
   workflow_dispatch:
     inputs:
       operation:
         type: choice
-        options: [regression, refresh, final_audit]
+        options: [regression, full_refresh, refresh, final_audit]
         default: regression
       offset:
         type: number
@@ -23,6 +26,11 @@ concurrency:
 jobs:
   recovery:
     if: github.ref == 'refs/heads/main'
+    strategy:
+      max-parallel: 1
+      fail-fast: false
+      matrix:
+        offset: ${{ fromJSON(inputs.operation == 'full_refresh' && '[0,1000,2000,3000,4000,5000]' || format('[{0}]', inputs.offset || 0)) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 330
     environment: us-private-collection
@@ -34,20 +42,20 @@ jobs:
       US_COLLECTOR_BRIDGE: ${{ github.workspace }}/private-app/us-stocks/collector-bridge.js
       EXCHANGE: All
       MODE: full
-      OFFSET: ${{ inputs.offset }}
-      BATCH_SIZE: ${{ inputs.batch_size }}
-      BATCH_COUNT: ${{ inputs.batch_count }}
+      OFFSET: ${{ matrix.offset }}
+      BATCH_SIZE: ${{ inputs.operation == 'full_refresh' && 200 || inputs.batch_size || 200 }}
+      BATCH_COUNT: ${{ inputs.operation == 'full_refresh' && 5 || inputs.batch_count || 5 }}
       NODE_OPTIONS: --max-old-space-size=6144
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 846b3c39e6ecc1b7be934084e883118234cec7cd
+          ref: b58b3f5764ebe59b5d1279d1fc5b91c77157a651
           path: scraper
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
           repository: IgnitedMinds-Team/stockanalysis
-          ref: 2f0ae5664a42b259591c7d24404553f972995590
+          ref: 90ceb07a9fbbe01eca00eb7643a196fa26ba39e3
           token: ${{ secrets.US_APP_READ_TOKEN }}
           path: private-app
           persist-credentials: false
@@ -96,7 +104,11 @@ jobs:
             assert(h,'Apple verified FY period missing');
             assert(Math.abs(h.debt_to_equity-80111/112093)<0.00001,'Apple verified FY borrowing reconciliation failed');
            }
-           const available=['revenue','net_profit','eps','opm','roce','operating_return_on_capital','debt_to_equity','roa','net_interest_income','net_loan_to_deposit_ratio','insurance_claims_ratio','bank_unadjusted_efficiency_ratio','rental_lease_income','other_underwriting_expense'].filter(k=>Number.isFinite(v.latest?.[k]));
+           const fy=v.history.find(x=>x.period==='2025-12-31');
+           if(e.ticker==='JPM'){assert.equal(fy?.nim,2.50);assert.equal(fy?.cet1_ratio,14.6);}
+           if(e.ticker==='PGR'){assert.equal(fy?.combined_ratio,87.4);assert.equal(fy?.underwriting_margin,12.6);}
+           if(e.ticker==='O'){assert.equal(fy?.ffo,3860323000);assert.equal(fy?.affo,3885898000);}
+           const available=['revenue','net_profit','eps','opm','roce','operating_return_on_capital','debt_to_equity','roa','net_interest_income','net_loan_to_deposit_ratio','insurance_claims_ratio','bank_unadjusted_efficiency_ratio','rental_lease_income','other_underwriting_expense','nim','cet1_ratio','nonperforming_loan_ratio','combined_ratio','underwriting_margin','ffo','affo','noi'].filter(k=>Number.isFinite(v.latest?.[k]));
            const d=v.history.filter(x=>Number.isFinite(x.debt_to_equity)).length;
            recovered+=d;
            const y=v.quarterly.reduce((n,h)=>n+Object.values(h.sources).filter(s=>s.derivation==='ytd_difference').length,0);
@@ -116,7 +128,7 @@ jobs:
           sparse-checkout-cone-mode: false
           path: baseline
       - name: Isolated full SEC collection
-        if: inputs.operation == 'refresh'
+        if: github.event_name == 'workflow_dispatch' && (inputs.operation == 'refresh' || inputs.operation == 'full_refresh')
         env:
           SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
           US_GITHUB_DATA_TOKEN: ${{ secrets.US_GITHUB_DATA_TOKEN }}
@@ -128,7 +140,7 @@ jobs:
           test "$US_DATA_PROVIDER" = sec
           test -z "${US_COVERAGE_ROOT:-}${US_RECOVERY_ROOT:-}"
           test -n "$US_GITHUB_DATA_TOKEN" && test -n "$SEC_USER_AGENT" && test -f "$US_UNIVERSE_PATH"
-          export COLLECTION_ID=$(python -c 'from decimal import Decimal;import os;print("recovery-v2-o"+str(int(Decimal(os.environ["OFFSET"])))+"-s"+str(int(Decimal(os.environ["BATCH_SIZE"]))))')
+          export COLLECTION_ID=$(python -c 'from decimal import Decimal;import os;print("recovery-v3-o"+str(int(Decimal(os.environ["OFFSET"])))+"-s"+str(int(Decimal(os.environ["BATCH_SIZE"]))))')
           if ! python scraper/us_stocks/collect_sequence.py > "$RUNNER_TEMP/us-recovery.log" 2>&1; then
             grep -E '^US_(STAGE=[a-z-]+|ERROR=[A-Za-z]+|STORAGE_ERROR=[A-Z0-9_]+|RESULT completed=[0-9]+ failed=[0-9]+ total=[0-9]+|BATCH offset=[0-9]+ size=[0-9]+|RESULT_BATCH_RETRY offset=[0-9]+)$' "$RUNNER_TEMP/us-recovery.log" || true
             echo "::error::Isolated collection failed; retry the same offset and batch size."
@@ -152,3 +164,55 @@ jobs:
       - name: Remove private files
         if: always()
         run: rm -rf private-app baseline staged scraper "$RUNNER_TEMP/us-sec-samples.json" "$RUNNER_TEMP/us-recovery-checkpoint.json" "$RUNNER_TEMP/us-recovery.log" "$RUNNER_TEMP/us-audit-error.log"
+
+  full_refresh_audit:
+    if: github.event_name == 'workflow_dispatch' && inputs.operation == 'full_refresh'
+    needs: recovery
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: us-private-collection
+    env:
+      US_GITHUB_DATA_BRANCH: us-stock-data-recovery-20261218
+      US_ISOLATED_RECOVERY: 'true'
+      REQUIRE_COMPLETE: 'true'
+      NODE_OPTIONS: --max-old-space-size=6144
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: b58b3f5764ebe59b5d1279d1fc5b91c77157a651
+          path: scraper
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: IgnitedMinds-Team/stockanalysis
+          ref: 90ceb07a9fbbe01eca00eb7643a196fa26ba39e3
+          token: ${{ secrets.US_APP_READ_TOKEN }}
+          path: private-app
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: IgnitedMinds-Team/stockanalysis
+          ref: 63de6e421b3edc784a1468b6c1ccddf46d0ea4e4
+          token: ${{ secrets.US_APP_READ_TOKEN }}
+          persist-credentials: false
+          sparse-checkout: us-data/v1
+          sparse-checkout-cone-mode: false
+          path: baseline
+      - uses: actions/checkout@v4
+        with:
+          repository: IgnitedMinds-Team/stockanalysis
+          ref: us-stock-data-recovery-20261218
+          token: ${{ secrets.US_APP_READ_TOKEN }}
+          persist-credentials: false
+          sparse-checkout: us-data/v1
+          sparse-checkout-cone-mode: false
+          path: staged
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Gate final consolidated coverage
+        run: |
+          node scraper/us_stocks/coverage_compare.mjs private-app baseline staged 2> "$RUNNER_TEMP/us-audit-error.log" || { echo '::error::Coverage gate failed; inspect aggregate counts above.'; exit 1; }
+      - name: Remove private files
+        if: always()
+        run: rm -rf private-app baseline staged scraper "$RUNNER_TEMP/us-audit-error.log"
