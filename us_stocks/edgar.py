@@ -114,6 +114,7 @@ TAGS={
  "Current Liabilities":("USD",("LiabilitiesCurrent",)),
  "Stockholders Equity":("USD",("StockholdersEquity",)),
  "Cash And Cash Equivalents":("USD",("CashAndCashEquivalentsAtCarryingValue",)),
+ "Total Debt":("USD",("LongTermDebtAndShortTermBorrowings",)),
  "Long Term Debt Current":("USD",("LongTermDebtCurrent",)),
  "Long Term Debt Noncurrent":("USD",("LongTermDebtNoncurrent",)),
  "Short Term Borrowings":("USD",("ShortTermBorrowings",)),
@@ -123,7 +124,7 @@ TAGS={
  "Capital Expenditure":("USD",("PaymentsToAcquirePropertyPlantAndEquipment",)),
  "Diluted Weighted Average Shares":("shares",("WeightedAverageNumberOfDilutedSharesOutstanding",))
 }
-INSTANT={"Total Assets","Current Assets","Total Liabilities","Current Liabilities","Stockholders Equity","Cash And Cash Equivalents","Long Term Debt Current","Long Term Debt Noncurrent","Short Term Borrowings"}
+INSTANT={"Total Debt","Total Assets","Current Assets","Total Liabilities","Current Liabilities","Stockholders Equity","Cash And Cash Equivalents","Long Term Debt Current","Long Term Debt Noncurrent","Short Term Borrowings"}
 IFRS_TAGS={
  "Total Revenue":("Revenue",), "Net Income":("ProfitLossAttributableToOwnersOfParent",),
  "Basic EPS":("BasicEarningsLossPerShare",), "Diluted EPS":("DilutedEarningsLossPerShare",),
