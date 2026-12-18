@@ -43,7 +43,21 @@ def review(root):
     root=Path(root)
     rows=recovery_rows(universe((root/"universe.xlsx").read_bytes(),"All"),root)
     directories=live_directories()
-    return {"reviewed":len(rows),"directory_counts":summarize(rows,directories)}
+    keys={(r["exchange"],r["ticker"]) for r in universe((root/"universe.xlsx").read_bytes(),"All")}
+    reconciliation=Counter()
+    for r in rows:
+        exchange,ticker=r["exchange"],r["ticker"]
+        status=classify(ticker,exchange,directories)
+        if status=="other_exchange_directory":
+            other="NYSE" if exchange=="NASDAQ" else "NASDAQ"
+            target=root/"records"/other/(ticker.encode().hex()+".json")
+            if (other,ticker) in keys:
+                existing=json.loads(target.read_text()) if target.is_file() else {}
+                status="other_exchange_verified_duplicate_candidate" if existing.get("identityVerified") and existing.get("lastIdentityStatus")=="ok" else "other_exchange_unverified_duplicate_candidate"
+            else:
+                status="other_exchange_new_identity_candidate"
+        reconciliation[status]+=1
+    return {"reviewed":len(rows),"directory_counts":summarize(rows,directories),"reconciliation_counts":dict(reconciliation)}
 
 if __name__=="__main__":
     import json,sys
