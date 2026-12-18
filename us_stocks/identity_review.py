@@ -20,3 +20,35 @@ def classify(ticker,exchange,directories):
 
 def summarize(rows,directories):
     return dict(Counter(classify(r["ticker"],r["exchange"],directories) for r in rows))
+
+def live_directories():
+    import requests
+    base="https://www.nasdaqtrader.com/dynamic/SymDir/"
+    result={}
+    for exchange,name in (("NASDAQ","nasdaqlisted.txt"),("NYSE","otherlisted.txt")):
+        response=requests.get(base+name,timeout=60,allow_redirects=False)
+        response.raise_for_status()
+        if response.status_code!=200: raise ValueError("Directory response invalid")
+        raw=response.text
+        if "File Creation Time:" not in raw: raise ValueError("Directory footer missing")
+        result[exchange]=directory(raw,exchange)
+        if len(result[exchange])<500: raise ValueError("Directory unexpectedly small")
+    return result
+
+def review(root):
+    import json
+    from pathlib import Path
+    from collect import universe
+    from recovery import recovery_rows
+    root=Path(root)
+    rows=recovery_rows(universe((root/"universe.xlsx").read_bytes(),"All"),root)
+    directories=live_directories()
+    return {"reviewed":len(rows),"directory_counts":summarize(rows,directories)}
+
+if __name__=="__main__":
+    import json,sys
+    try:
+        print(json.dumps(review(sys.argv[1]),sort_keys=True))
+    except Exception:
+        print("US_IDENTITY_REVIEW_ERROR")
+        sys.exit(1)
