@@ -35,7 +35,7 @@ jobs:
           python -m unittest discover -s us_stocks -p 'test_*.py'
       - name: Install application dependencies
         working-directory: private-app
-        run: npm ci --no-audit --no-fund
+        run: npm install --no-audit --no-fund --no-save
       - name: Financial and storage regression
         working-directory: private-app
         run: |
