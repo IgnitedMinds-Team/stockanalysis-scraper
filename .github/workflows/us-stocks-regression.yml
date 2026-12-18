@@ -49,7 +49,7 @@ jobs:
         working-directory: private-app
         shell: bash
         run: |
-          if node --test us-stocks/regression.test.js us-stocks/sec-ingestion.test.js us-stocks/sec-screening.test.js > "$RUNNER_TEMP/us-regression.log" 2>&1; then
+          if node --test us-stocks/regression.test.js us-stocks/sec-ingestion.test.js us-stocks/sec-screening.test.js us-stocks/combined-financial-recovery.test.js us-stocks/financial-consistency-v2.test.js us-stocks/market.test.js > "$RUNNER_TEMP/us-regression.log" 2>&1; then
             echo "Application regression passed."
           else
             echo "::error::Application regression failed; inspect privately."
