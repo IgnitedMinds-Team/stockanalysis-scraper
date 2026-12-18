@@ -10,7 +10,9 @@ class TestSEC(unittest.TestCase):
         agent.index=[{"ticker":"ABC","exchange":"Nasdaq","cik":1},{"ticker":"ABC","exchange":"NYSE","cik":2}]
         self.assertEqual(agent.cik({"ticker":"ABC","exchange":"NASDAQ"}),1)
         self.assertEqual(agent.cik({"ticker":"ABC","exchange":"NYSE"}),2)
-        self.assertIsNone(agent.cik({"ticker":"XYZ","exchange":"NYSE"}))
+        agent.alternative_index=[]
+        with patch.object(agent,"get",side_effect=AssertionError("Unexpected network access")):
+            self.assertIsNone(agent.cik({"ticker":"XYZ","exchange":"NYSE"}))
     def test_annual_facts(self):
         base={"start":"2023-01-01","end":"2023-12-31","filed":"2024-02-01","form":"10-K","fp":"FY","accn":"0000000001-24-000001","val":100}
         restated=dict(base,filed="2024-03-01",val=105)
