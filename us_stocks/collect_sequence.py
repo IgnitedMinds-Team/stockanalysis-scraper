@@ -28,6 +28,9 @@ def plan(total, offset, size, count, collection_id):
 def run():
     # The workbook remains private and is fixed for the duration of this job.
     rows=universe(Path(os.environ["US_UNIVERSE_PATH"]).read_bytes(),os.getenv("EXCHANGE","All"))
+    if os.getenv("US_RECOVERY_ROOT"):
+        from recovery import recovery_rows
+        rows=recovery_rows(rows,os.environ["US_RECOVERY_ROOT"])
     size=integer_input(os.environ["BATCH_SIZE"])
     offset=integer_input(os.environ["OFFSET"])
     count=integer_input(os.getenv("BATCH_COUNT","1"))
