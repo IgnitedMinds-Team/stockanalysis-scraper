@@ -94,7 +94,10 @@ def review(root):
                             financial_preview["collection_error"]+=1
                             evidence_groups[group+"_error"]+=1
                             kind=type(exc).__name__
-                            allowed={"HTTPError","ValueError","RuntimeError","KeyError","TypeError","Timeout","ReadTimeout","ConnectionError","JSONDecodeError","OverflowError"}
+                            if isinstance(exc,ValueError):
+                                known={"SEC submissions identity mismatch":"submissions_identity_mismatch","SEC companyfacts identity mismatch":"companyfacts_identity_mismatch","SEC ticker mismatch":"ticker_exchange_mismatch"}
+                                kind=known.get(str(exc),kind)
+                            allowed={"submissions_identity_mismatch","companyfacts_identity_mismatch","ticker_exchange_mismatch","HTTPError","ValueError","RuntimeError","KeyError","TypeError","Timeout","ReadTimeout","ConnectionError","JSONDecodeError","OverflowError"}
                             error_types[kind if kind in allowed else "OtherError"]+=1
             except Exception:
                 verification["sec_request_error"]+=1
