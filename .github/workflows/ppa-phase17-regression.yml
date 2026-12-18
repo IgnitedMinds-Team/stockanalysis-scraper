@@ -11,7 +11,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: IgnitedMinds-Team/stockanalysis
-          ref: c93f3a36d9cbab88a1648f66b6c8c082f06b1699
+          ref: 41a460a6b30f7c4241e1133c9a38a4cf38e454d0
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
@@ -78,7 +78,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: IgnitedMinds-Team/stockanalysis
-          ref: c93f3a36d9cbab88a1648f66b6c8c082f06b1699
+          ref: 41a460a6b30f7c4241e1133c9a38a4cf38e454d0
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
@@ -138,7 +138,7 @@ jobs:
           status=1
           for attempt in 1 2 3; do
             rm -f "$tmp/rows.json" "$tmp/report.json"
-            if PPA_REPLAY_OUTPUT="$tmp/rows.json" node scripts/run-ppa-phase13e-live-replay.mjs "$tmp/report.json" "$tmp/data/portfolio-results/$REQUEST_ID.json" >"$tmp/live.log" 2>&1; then status=0; break; fi
+            if PPA_REPLAY_OUTPUT="$tmp/rows.json" node scripts/run-ppa-phase17-live-replay.mjs "$tmp/report.json" "$tmp/data/portfolio-results/$REQUEST_ID.json" >"$tmp/live.log" 2>&1; then status=0; break; fi
             echo "Live audit attempt $attempt failed"
             python3 - "$tmp/report.json" "$tmp/live.log" <<'PY'
           import json,sys,os,re
@@ -157,7 +157,7 @@ jobs:
           import json,sys
           r=json.load(open(sys.argv[1]))
           for row in r["rows"]:
-              print(json.dumps(row))
+              print(json.dumps({k:row.get(k) for k in ('ticker','quality','action','details','missing','cashEvidence','sectorScore','reportingPerimeter','valuation','valuationPremiumPct')}))
           print("Complete coverage:",sum(bool(x["coverage"]) for x in r["rows"]),"/",len(r["rows"]))
           PY
           node --input-type=module - "$tmp/rows.json" <<'JS'
