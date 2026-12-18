@@ -12,7 +12,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 18af68fccfb1f46a7a3a11815829a5e79a0b2fd7
+          ref: 6ba1e012b99b2a87483d0bca2509f94756dddd29
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
@@ -31,5 +31,5 @@ jobs:
               annual=e.get('annual',{})
               period=max(annual,default=None)
               row=annual.get(period,{})
-              print(json.dumps({'ticker':ticker,'status':e['status'],'sic':e.get('issuer_sic'),'period':period,'facts':{k:row[k] for k in ('Total Revenue','Operating Income','Net Income','Diluted EPS','Basic EPS','Total Debt','Stockholders Equity') if k in row},'market_evidence':e.get('issuer_market_evidence',{})}))
+              print(json.dumps({'ticker':ticker,'status':e['status'],'sic':e.get('issuer_sic'),'is_fund':e.get('issuer_is_fund'),'identity_reason':e.get('identity_reason'),'period':period,'facts':{k:row[k] for k in ('Total Revenue','Operating Income','Net Income','Diluted EPS','Basic EPS','Total Debt','Stockholders Equity') if k in row},'market_evidence':e.get('issuer_market_evidence',{})}))
           PY
