@@ -138,11 +138,11 @@ IFRS_TAGS={
  "Financing Cash Flow":("CashFlowsFromUsedInFinancingActivities",),
  "Capital Expenditure":("PurchaseOfPropertyPlantAndEquipment",)
 }
-def period_facts(body,quarterly=False,currency="USD"):
+def period_facts(body,quarterly=False,currency="USD",taxonomy_name=None):
     all_facts=body.get("facts",{})
     taxonomy=all_facts.get("us-gaap",{})
     tag_map=TAGS
-    if not taxonomy:
+    if taxonomy_name=="ifrs-full" or not taxonomy:
         taxonomy=all_facts.get("ifrs-full",{})
         tag_map={label:(TAGS[label][0],tags) for label,tags in IFRS_TAGS.items()}
     # Retain native-currency evidence separately from the existing USD contract.
@@ -227,8 +227,21 @@ def recent_filings(sub,cik):
 def native_financial_evidence(body):
     """Separate native-currency facts; never relabel them USD or infer FX."""
     tax=body.get("facts",{})
-    taxonomy=tax.get("us-gaap") or tax.get("ifrs-full",{})
     currencies=set()
+    taxonomies=[tax.get(k,{}) for k in ("us-gaap","ifrs-full")]
     for tag in ("Revenues","SalesRevenueNet","RevenueFromContractWithCustomerExcludingAssessedTax","Revenue"):
-        currencies.update(u for u in taxonomy.get(tag,{}).get("units",{}) if re.fullmatch(r"[A-Z]{3}",u) and u!="USD")
-    return {c:{"annual":period_facts(body,currency=c),"quarterly":period_facts(body,quarterly=True,currency=c)} for c in sorted(currencies)}
+        for taxonomy in taxonomies:
+            currencies.update(u for u in taxonomy.get(tag,{}).get("units",{}) if re.fullmatch(r"[A-Z]{3}",u) and u!="USD")
+    out={}
+    for c in sorted(currencies):
+        candidates=[]
+        for name in ("us-gaap","ifrs-full"):
+            if not tax.get(name): continue
+            a=period_facts(body,currency=c,taxonomy_name=name)
+            q=period_facts(body,quarterly=True,currency=c,taxonomy_name=name)
+            core=[p for p,row in a.items() if "Total Revenue" in row and "Net Income" in row]
+            candidates.append((max(core,default=""),name,a,q))
+        if candidates:
+            _,name,a,q=max(candidates,key=lambda x:x[0])
+            out[c]={"annual":a,"quarterly":q,"taxonomy":name}
+    return out
