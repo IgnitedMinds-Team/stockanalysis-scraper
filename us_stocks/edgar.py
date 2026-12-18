@@ -95,11 +95,12 @@ class Edgar:
         if not any(self.ticker_key(t)==self.ticker_key(row["ticker"]) and self.exchange_key(e)==self.exchange_key(row["exchange"]) for t,e in zip(sub.get("tickers",[]),sub.get("exchanges",[]))):
             raise ValueError("SEC ticker mismatch")
         return {"status":"ok","cik":cik,"ticker":row["ticker"],"exchange":row["exchange"],"source":facts_url,"submissions_source":sub_url,
-                "annual":annual_facts(facts),"quarterly":quarterly_facts(facts),"filings":recent_filings(sub,cik)}
+                "annual":annual_facts(facts),"quarterly":quarterly_facts(facts),"filings":recent_filings(sub,cik),
+                **({"sic":sub.get("sic"),"sic_description":sub.get("sicDescription")} if row["exchange"]=="NYSE" else {})}
 
 # Only consolidated, standard US-GAAP facts in matching units.
 TAGS={
- "Total Revenue":("USD",("RevenueFromContractWithCustomerExcludingAssessedTax","Revenues","SalesRevenueNet")),
+ "Total Revenue":("USD",("RevenueFromContractWithCustomerExcludingAssessedTax","Revenues","SalesRevenueNet","RevenueFromContractWithCustomerIncludingAssessedTax")),
  "Net Income":("USD",("NetIncomeLoss",)),
  "Diluted EPS":("USD/shares",("EarningsPerShareDiluted",)),
  "Basic EPS":("USD/shares",("EarningsPerShareBasic",)),
@@ -117,13 +118,14 @@ TAGS={
  "Long Term Debt Current":("USD",("LongTermDebtCurrent",)),
  "Long Term Debt Noncurrent":("USD",("LongTermDebtNoncurrent",)),
  "Short Term Borrowings":("USD",("ShortTermBorrowings",)),
+ "Total Debt":("USD",("DebtCurrentAndNoncurrent",)),
  "Operating Cash Flow":("USD",("NetCashProvidedByUsedInOperatingActivities",)),
  "Investing Cash Flow":("USD",("NetCashProvidedByUsedInInvestingActivities",)),
  "Financing Cash Flow":("USD",("NetCashProvidedByUsedInFinancingActivities",)),
  "Capital Expenditure":("USD",("PaymentsToAcquirePropertyPlantAndEquipment",)),
  "Diluted Weighted Average Shares":("shares",("WeightedAverageNumberOfDilutedSharesOutstanding",))
 }
-INSTANT={"Total Assets","Current Assets","Total Liabilities","Current Liabilities","Stockholders Equity","Cash And Cash Equivalents","Long Term Debt Current","Long Term Debt Noncurrent","Short Term Borrowings"}
+INSTANT={"Total Debt","Total Assets","Current Assets","Total Liabilities","Current Liabilities","Stockholders Equity","Cash And Cash Equivalents","Long Term Debt Current","Long Term Debt Noncurrent","Short Term Borrowings"}
 IFRS_TAGS={
  "Total Revenue":("Revenue",), "Net Income":("ProfitLossAttributableToOwnersOfParent",),
  "Basic EPS":("BasicEarningsLossPerShare",), "Diluted EPS":("DilutedEarningsLossPerShare",),
