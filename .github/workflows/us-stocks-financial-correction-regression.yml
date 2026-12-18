@@ -1,6 +1,11 @@
 name: US Stocks - Financial Correction Regression
 on:
   workflow_dispatch:
+  push:
+    branches: [fix/nyse-financial-coverage]
+    paths:
+      - 'us_stocks/**'
+      - '.github/workflows/us-stocks-financial-correction-regression.yml'
 permissions:
   contents: read
 jobs:
