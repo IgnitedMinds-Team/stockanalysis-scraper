@@ -106,7 +106,7 @@ TAGS={
  "Operating Income":("USD",("OperatingIncomeLoss",)),
  "Gross Profit":("USD",("GrossProfit",)),
  "Income Before Tax":("USD",("IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest",)),
- "Interest Expense":("USD",("InterestExpense",)),
+ "Interest Expense":("USD",("InterestExpense","InterestAndDebtExpense")),
  "Income Tax Expense":("USD",("IncomeTaxExpenseBenefit",)),
  "Net Interest Income":("USD",("InterestIncomeExpenseNet",)),
  "Provision For Credit Losses":("USD",("ProvisionForLoanLeaseAndOtherLosses",)),
@@ -131,6 +131,7 @@ TAGS={
 INSTANT={"Total Debt","Total Assets","Current Assets","Total Liabilities","Current Liabilities","Stockholders Equity","Cash And Cash Equivalents","Long Term Debt Current","Long Term Debt Noncurrent","Short Term Borrowings"}
 IFRS_TAGS={
  "Total Revenue":("Revenue",), "Net Income":("ProfitLossAttributableToOwnersOfParent",),
+ "Income Before Tax":("ProfitLossBeforeTax",), "Interest Expense":("InterestExpense",),
  "Basic EPS":("BasicEarningsLossPerShare",), "Diluted EPS":("DilutedEarningsLossPerShare",),
  "Operating Income":("ProfitLossFromOperatingActivities",), "Gross Profit":("GrossProfit",),
  "Total Assets":("Assets",), "Current Assets":("CurrentAssets",),
