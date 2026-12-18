@@ -11,7 +11,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: IgnitedMinds-Team/stockanalysis
-          ref: 4456d769585c7fb284b198ed1b344b39f2d06ff1
+          ref: cd7158d5ab476668effb8292f1c58f7b6bccd5bc
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
@@ -78,7 +78,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: IgnitedMinds-Team/stockanalysis
-          ref: 4456d769585c7fb284b198ed1b344b39f2d06ff1
+          ref: cd7158d5ab476668effb8292f1c58f7b6bccd5bc
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
@@ -159,6 +159,7 @@ jobs:
           for row in r["rows"]:
               print(json.dumps({k:row.get(k) for k in ('ticker','quality','action','details','missing','cashEvidence','sectorScore','reportingPerimeter','valuation','valuationPremiumPct')}))
           print("Complete coverage:",sum(bool(x["coverage"]) for x in r["rows"]),"/",len(r["rows"]))
+          print("Expected restructuring deferrals:",r.get("expectedPerimeterDeferrals",0))
           PY
           node --input-type=module - "$tmp/rows.json" <<'JS'
           import fs from 'node:fs';
