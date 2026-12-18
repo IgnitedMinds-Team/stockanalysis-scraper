@@ -52,6 +52,49 @@ jobs:
           assert len(data)>0 and a and a['as_of']=='2026-09-30' and abs(a['price']-333.02)<0.10, 'SEC reference coverage or Apple closing-price benchmark not verified'
           print(json.dumps({'reference_price_count':len(data),'apple_reference_date':a['as_of'],'apple_reference_price':a['price'],'apple_agreeing_filers':a['agreeing_filers']}))
           PY
+      - uses: actions/checkout@v4
+        with:
+          repository: IgnitedMinds-Team/stockanalysis
+          ref: 63de6e421b3edc784a1468b6c1ccddf46d0ea4e4
+          token: ${{ secrets.US_APP_READ_TOKEN }}
+          persist-credentials: false
+          sparse-checkout: us-data/v1/universe.xlsx
+          sparse-checkout-cone-mode: false
+          path: reference-universe
+      - name: Audit reference price coverage against frozen universe (read only)
+        run: |
+          python -m pip install openpyxl
+          python - <<'PY'
+          import json, os, sys
+          from collections import Counter
+          from pathlib import Path
+          sys.path.insert(0,'us_stocks')
+          from collect import universe
+          from edgar import Edgar
+          rows=universe(Path('reference-universe/us-data/v1/universe.xlsx').read_bytes(),'All')
+          idx=json.loads(Path(os.environ['RUNNER_TEMP'],'reference-price-index.json').read_text())
+          keys=[r['exchange']+'|'+Edgar.ticker_key(r['ticker']) for r in rows]
+          frequencies=Counter(keys)
+          coverage={}
+          dates=Counter()
+          matched=set()
+          for ex in ('NASDAQ','NYSE'):
+              selected=[(r,k) for r,k in zip(rows,keys) if r['exchange']==ex]
+              count=0
+              for r,k in selected:
+                  entry=idx.get(k)
+                  if frequencies[k]!=1 or not entry or entry['exchange']!=ex or entry['ticker']!=Edgar.ticker_key(r['ticker']): continue
+                  matched.add(k);count+=1;dates[entry['as_of']]+=1
+              coverage[ex]={'universe':len(selected),'reference_price_candidates':count,'unmatched':len(selected)-count,'percentage':round(100*count/len(selected),2) if selected else 0}
+          total=len(rows)
+          assert total==5077,'Frozen universe size changed'
+          assert matched,'No valid reference price candidates'
+          assert sum(x['reference_price_candidates'] for x in coverage.values())==len(matched)
+          print(json.dumps({'universe':total,'matched_reference_price_candidates':len(matched),'unmatched':total-len(matched),'coverage_percentage':round(100*len(matched)/total,2),'by_exchange':coverage,'by_report_date':dict(sorted(dates.items())),'market_cap_coverage':'requires share-count validation during refresh','current_cmp_coverage':'not a current quotation source'},sort_keys=True))
+          PY
+      - name: Remove private universe copy
+        if: always()
+        run: rm -rf reference-universe
       - uses: actions/upload-artifact@v4
         with:
           name: sec-public-reference-price-index
