@@ -11,7 +11,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: IgnitedMinds-Team/stockanalysis
-          ref: 87bccfff7c20ff3e3305f6488d01fb749cc33bc3
+          ref: 51da1c6fbb5b698c54df2fd6a46bf79aa6f65f40
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           path: candidate
           persist-credentials: false
