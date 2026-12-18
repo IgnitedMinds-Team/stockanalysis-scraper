@@ -43,3 +43,24 @@ class CombinedRecovery(unittest.TestCase):
         a=native_financial_evidence(body({'Revenue':[rev],'CurrentBorrowings':[dict(inst,val=20)],'NoncurrentBorrowings':[dict(inst,val=40)]},'ifrs-full','EUR'))['EUR']['annual']['2024-12-31']
         self.assertEqual(a['Current Debt']['unit'],'EUR')
         self.assertEqual(a['Long Term Debt Noncurrent']['value'],40)
+
+    def test_common_filing_debt_and_sic(self):
+        from edgar import normalize_sic
+        rev=f('2024-01-01','2024-12-31',100,'2025-02-01',form='10-K',fp='FY')
+        inst={k:v for k,v in rev.items() if k!='start'}
+        latest=dict(inst,accn='0000000001-25-000002',filed='2025-03-01',val=100)
+        tags={'Revenues':[rev],'StockholdersEquity':[dict(inst,val=100),latest],
+              'LongTermDebt':[dict(inst,val=40)],'ShortTermBorrowings':[dict(inst,val=20)]}
+        proof=annual_facts(body(tags))['2024-12-31']['Aligned Borrowings']
+        self.assertEqual(sum(x['value'] for x in proof['components']),60)
+        self.assertEqual(proof['equity']['accession'],inst['accn'])
+        self.assertEqual(normalize_sic('100'),'0100')
+        self.assertIsNone(normalize_sic('0'))
+        tags['ShortTermBorrowings'].append(dict(inst,val=21))
+        self.assertNotIn('Aligned Borrowings',annual_facts(body(tags))['2024-12-31'])
+
+    def test_sector_standard_tags(self):
+        rev=f('2024-01-01','2024-12-31',100,'2025-02-01',form='10-K',fp='FY')
+        a=annual_facts(body({'OperatingLeaseLeaseIncome':[rev],'OtherUnderwritingExpense':[rev]}))['2024-12-31']
+        self.assertEqual(a['Rental Lease Income']['value'],100)
+        self.assertEqual(a['Other Underwriting Expense']['value'],100)
