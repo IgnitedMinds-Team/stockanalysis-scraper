@@ -1,0 +1,82 @@
+name: PPA Phase 13C Cross Source Benchmark Replay
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: portfolio-financial-refresh
+  cancel-in-progress: false
+jobs:
+  validate:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 3d566b282be918d7470a1bc3f4d2b55e55396db3
+          path: scraper
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: IgnitedMinds-Team/stockanalysis
+          ref: portfolio-runtime-data
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          path: private-data
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: IgnitedMinds-Team/stockanalysis
+          ref: b1c84cb2e389ceca10c73d118dc7721d02a5d830
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          path: app
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - run: npm install --no-save --package-lock=false exceljs@4.4.0 playwright@1.58.2
+        working-directory: app
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install browser
+        run: |
+          pip install playwright
+          python -m playwright install --with-deps chromium
+      - name: Validate isolated live coverage
+        env:
+          SCREENER_PLAYWRIGHT_STATE_B64: ${{ secrets.SCREENER_PLAYWRIGHT_STATE_B64 }}
+          SCREENER_AUTOMATION_AUTHORIZED: ${{ vars.SCREENER_AUTOMATION_AUTHORIZED }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp" private-data' EXIT
+          export VALIDATION_ROOT="$tmp"
+          export REQUEST_ID=$(python -c 'import uuid; print(uuid.uuid4())')
+          python - <<'PY'
+          import json, os
+          from pathlib import Path
+          requests=Path("private-data/data/portfolio-requests")
+          # Original 47-company request, retained privately. Never print identities.
+          source=requests/"73aaccf0-f7d9-4532-9aac-49ed550d075c.json"
+          data=json.loads(source.read_text())
+          data["companies"]=[r for r in data["companies"] if r.get("ticker") in {"JWL","APTUS","SUBEXLTD","TMCV","TMPV"}]
+          assert len(data["companies"])==5
+          target=Path(os.environ["VALIDATION_ROOT"])/"data/portfolio-requests"
+          target.mkdir(parents=True)
+          (target/(os.environ["REQUEST_ID"]+".json")).write_text(json.dumps({"companies":data["companies"]}))
+          PY
+          rm -rf private-data
+          unset PRIVATE_REPO_TOKEN
+          python scraper/scripts/refresh-portfolio-financials.py "$tmp" >"$tmp/private.log" 2>&1 || { echo "Live scraper failed; private logs withheld"; exit 1; }
+          unset SCREENER_PLAYWRIGHT_STATE_B64
+          node app/scripts/run-ppa-phase13b-auth-comparison.mjs "$tmp/report.json" "$tmp/data/portfolio-results/$REQUEST_ID.json" >"$tmp/comparison.log" 2>&1 || { echo "Authenticated comparison failed; private logs withheld"; exit 1; }
+          python - "$tmp/report.json" <<'PY'
+          import json,sys
+          r=json.load(open(sys.argv[1]))
+          for row in r["rows"]:
+              print(json.dumps({k:row.get(k) for k in ("ticker","quality","action","coverage","missing","financialSourceAudit","valuation","valuationPremiumPct","valuationBenchmarkConflict","alternateValuationBenchmarks","valuationEvidence","valuationBasis","valuationComparison","valuationVerdictReason")}))
+          print("PUBLIC COMPARISON",json.dumps(r["publicRows"]))
+          PY
