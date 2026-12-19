@@ -1,6 +1,9 @@
 name: US Screener - Release Integration Regression
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/us-screener-release-integration.yml']
 concurrency:
   group: us-release-integration
   cancel-in-progress: false
@@ -14,7 +17,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: release/us-screener-20261219
+          ref: ${{ github.sha }}
           persist-credentials: false
           path: scraper
       - uses: actions/checkout@v4
@@ -51,6 +54,9 @@ jobs:
         working-directory: private-app
         run: |
           node --test us-stocks/financial-consistency-v2.test.js us-stocks/regression.test.js us-stocks/github-store.test.js us-stocks/sec-ingestion.test.js us-stocks/sec-screening.test.js us-stocks/excel.test.js us-stocks/export.test.js us-stocks/combined-financial-recovery.test.js us-stocks/market.test.js us-stocks/precision.test.js us-stocks/final-recovery.test.js
+      - name: PPA Phase 23 compatibility
+        working-directory: private-app
+        run: node --test scripts/test-ppa-phase23.mjs
       - name: Isolated checkpoint regression
         env:
           US_TEST_APP: ${{ github.workspace }}/private-app
