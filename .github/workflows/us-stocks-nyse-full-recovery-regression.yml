@@ -18,13 +18,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 63b16125b05eed875d4076df0746774f44d85620
+          ref: 41366625e27ca415e3cc4cabca766057690188fb
           persist-credentials: false
           path: scraper
       - uses: actions/checkout@v4
         with:
           repository: IgnitedMinds-Team/stockanalysis
-          ref: 4d49eec069f0afc67367c68bae3448b20ea8e0aa
+          ref: 51cd69cbd0e94befb45472e994254b93b1bc1bc0
           token: ${{ secrets.US_APP_READ_TOKEN }}
           persist-credentials: false
           path: private-app
@@ -45,7 +45,7 @@ jobs:
       - name: Financial and storage regression
         working-directory: private-app
         run: |
-          node --test us-stocks/financial-consistency-v2.test.js us-stocks/regression.test.js us-stocks/github-store.test.js us-stocks/sec-ingestion.test.js us-stocks/sec-screening.test.js us-stocks/excel.test.js us-stocks/export.test.js us-stocks/combined-financial-recovery.test.js us-stocks/market.test.js
+          node --test us-stocks/financial-consistency-v2.test.js us-stocks/regression.test.js us-stocks/github-store.test.js us-stocks/sec-ingestion.test.js us-stocks/sec-screening.test.js us-stocks/excel.test.js us-stocks/export.test.js us-stocks/combined-financial-recovery.test.js us-stocks/market.test.js us-stocks/precision.test.js
       - name: Isolated checkpoint regression
         env:
           US_TEST_APP: ${{ github.workspace }}/private-app
@@ -63,7 +63,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: IgnitedMinds-Team/stockanalysis
-          ref: 4d49eec069f0afc67367c68bae3448b20ea8e0aa
+          ref: 51cd69cbd0e94befb45472e994254b93b1bc1bc0
           token: ${{ secrets.US_APP_READ_TOKEN }}
           persist-credentials: false
           path: private-app
@@ -97,14 +97,14 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: IgnitedMinds-Team/stockanalysis
-          ref: 4d49eec069f0afc67367c68bae3448b20ea8e0aa
+          ref: 51cd69cbd0e94befb45472e994254b93b1bc1bc0
           token: ${{ secrets.US_APP_READ_TOKEN }}
           persist-credentials: false
           path: private-app
       - uses: actions/checkout@v4
         with:
           repository: IgnitedMinds-Team/stockanalysis
-          ref: 63de6e421b3edc784a1468b6c1ccddf46d0ea4e4
+          ref: d46427e7c0d18c614fb11ed6065177e3f760d77a
           token: ${{ secrets.US_APP_READ_TOKEN }}
           persist-credentials: false
           sparse-checkout: us-data/v1
@@ -121,7 +121,7 @@ jobs:
           path: staged
       - uses: actions/checkout@v4
         with:
-          ref: 63b16125b05eed875d4076df0746774f44d85620
+          ref: 41366625e27ca415e3cc4cabca766057690188fb
           persist-credentials: false
           path: scraper
       - uses: actions/setup-node@v4
@@ -151,6 +151,12 @@ jobs:
               exit 1
             fi
           fi
+      - name: Recover additional same-filing metric evidence on isolated branch
+        env:
+          SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
+        run: |
+          set -o pipefail
+          python -u scraper/us_stocks/nyse_recovery.py private-app staged "$RUNNER_TEMP/nyse" precision 2>&1 | tee "$RUNNER_TEMP/nyse-precision.log" | grep --line-buffered -E '^NYSE_PRECISION_(PENDING=[0-9]+|BATCH=[0-9]+|CHECKPOINT [0-9]+/[0-9]+ \{.*\})$'
       - name: Reprocess all screening rounds and ranking and audit persisted data
         run: |
           set -euo pipefail
@@ -163,7 +169,7 @@ jobs:
           fi
       - name: Remove private files from runner
         if: always()
-        run: rm -rf private-app baseline staged scraper "$RUNNER_TEMP/nyse" "$RUNNER_TEMP/nyse-recovery.log" "$RUNNER_TEMP/nyse-market.log" "$RUNNER_TEMP/nyse-audit.log"
+        run: rm -rf private-app baseline staged scraper "$RUNNER_TEMP/nyse" "$RUNNER_TEMP/nyse-recovery.log" "$RUNNER_TEMP/nyse-market.log" "$RUNNER_TEMP/nyse-audit.log" "$RUNNER_TEMP/nyse-precision.log"
   sample:
     needs: regression
     if: github.ref == 'refs/heads/main'
@@ -173,13 +179,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 63b16125b05eed875d4076df0746774f44d85620
+          ref: 41366625e27ca415e3cc4cabca766057690188fb
           persist-credentials: false
           path: scraper
       - uses: actions/checkout@v4
         with:
           repository: IgnitedMinds-Team/stockanalysis
-          ref: 4d49eec069f0afc67367c68bae3448b20ea8e0aa
+          ref: 51cd69cbd0e94befb45472e994254b93b1bc1bc0
           token: ${{ secrets.US_APP_READ_TOKEN }}
           persist-credentials: false
           path: private-app
