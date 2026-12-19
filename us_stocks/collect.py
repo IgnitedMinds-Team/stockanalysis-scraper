@@ -259,6 +259,9 @@ def main():
             try:
                 if provider=="sec":
                     evidence=edgar.collect(row)
+                    if mode=="full" and os.getenv("US_FULL_ENRICHMENT")=="1":
+                        from full_evidence import enrich
+                        evidence=enrich(edgar,row,evidence)
                     stamp=datetime.now(timezone.utc).isoformat()
                     evidence["collected_at"]=stamp
                     result={"status":"ok" if evidence.get("status")=="ok" else "identity_unverified","provider":"SEC EDGAR","collected_at":stamp,"sec_evidence":evidence}

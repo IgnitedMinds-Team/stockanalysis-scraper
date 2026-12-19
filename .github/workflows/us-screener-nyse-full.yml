@@ -21,6 +21,7 @@ jobs:
       US_COLLECTOR_BRIDGE: ${{ github.workspace }}/private-app/us-stocks/collector-bridge.js
       US_UNIVERSE_PATH: ${{ github.workspace }}/private-data/us-data/v1/universe.xlsx
       US_DATA_PROVIDER: sec
+      US_FULL_ENRICHMENT: "1"
       SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
       EXCHANGE: NYSE
       MODE: full
@@ -36,7 +37,7 @@ jobs:
         run: 'test "$EXCHANGE" = NYSE && test "$MODE" = full'
       - name: Validate collection ID
         shell: bash
-        run: '[[ "$COLLECTION_ID" =~ ^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$ ]]'
+        run: '[[ "$COLLECTION_ID" =~ ^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$ ]]'
       - uses: actions/checkout@v4
         with:
           repository: IgnitedMinds-Team/stockanalysis
@@ -69,35 +70,7 @@ jobs:
           test -n "$US_GITHUB_DATA_TOKEN" || { echo "::error::Missing collection write credential"; exit 1; }
           test -n "$SEC_USER_AGENT" || { echo "::error::Missing SEC contact identification"; exit 1; }
           test -f "$US_UNIVERSE_PATH" || { echo "::error::Private universe workbook missing"; exit 1; }
-          if ! python -u - > "$RUNNER_TEMP/us-collection.log" 2>&1 <<'PY'
-          import os, sys, time
-          from pathlib import Path
-          sys.path.insert(0, "us_stocks")
-          from collect import universe
-          from collect_sequence import run
-          total = len(universe(Path(os.environ["US_UNIVERSE_PATH"]).read_bytes(), os.environ["EXCHANGE"]))
-          base = os.environ["COLLECTION_ID"]
-          if len(base) > 48:
-              raise SystemExit("Collection ID too long")
-          failures = 0
-          for offset in range(0, total, 1000):
-              os.environ.update(OFFSET=str(offset), BATCH_COUNT="5", COLLECTION_ID=f"{base}-g{offset}")
-              for attempt in range(3):
-                  os.environ.update(OFFSET=str(offset), BATCH_COUNT="5", COLLECTION_ID=f"{base}-g{offset}")
-                  try:
-                      run()
-                      break
-                  except (SystemExit, Exception) as exc:
-                      if isinstance(exc, SystemExit) and exc.code != 1:
-                          raise
-                      if attempt == 2:
-                          failures += 1
-                      else:
-                          time.sleep(30 * (attempt + 1))
-          print(f"US_FULL_REFRESH total={total} failed_groups={failures}", flush=True)
-          raise SystemExit(bool(failures))
-          PY
-          then
+          if ! python -u us_stocks/full_exchange.py > "$RUNNER_TEMP/us-collection.log" 2>&1; then
             grep -E '^US_STAGE=(universe-parse|checkpoint-read|sec-contact-validation|collection|publication|checkpoint-write)$|^US_STORAGE_ERROR=(SHARD_SIZE|RECORD_SIZE|HTTP_(401|403|404|409|422|429|500|502|503|504)|RECORD_VALIDATION|CHECKPOINT_MISMATCH|INDEX_RACE|TIMEOUT|OTHER)$|^US_ERROR=(ValueError|RuntimeError|KeyError|FileNotFoundError|PermissionError|HTTPError|JSONDecodeError|TimeoutError|TypeError|OSError|OtherError)$|^US_SEQUENCE total=[0-9]+ batches=[0-9]+$|^US_BATCH offset=[0-9]+ size=[0-9]+$|^US_SEQUENCE_DONE batches=[0-9]+ next_offset=[0-9]+$|^US_RESULT completed=[0-9]+ failed=[0-9]+ total=[0-9]+$|^US_OUTCOMES identity_review=[0-9]+ incomplete=[0-9]+ errors=[0-9]+$' "$RUNNER_TEMP/us-collection.log" || true
             echo "::error::Private collection failed; see sanitized stages above."
             exit 1
