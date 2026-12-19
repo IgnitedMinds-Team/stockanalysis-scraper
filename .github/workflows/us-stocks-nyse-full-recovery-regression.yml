@@ -1,4 +1,4 @@
-name: US Stocks - NYSE Full Recovery Regression
+name: US Stocks - NYSE Final Coverage and Ranking Regression
 on:
   workflow_dispatch:
   push:
@@ -18,16 +18,25 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 41366625e27ca415e3cc4cabca766057690188fb
+          ref: 5780a89aba379e7d4ba22bbcd746d897eb5a1475
           persist-credentials: false
           path: scraper
       - uses: actions/checkout@v4
         with:
           repository: IgnitedMinds-Team/stockanalysis
-          ref: 51cd69cbd0e94befb45472e994254b93b1bc1bc0
+          ref: 7b85fd02269c339b9721e6295a46c248abed62ec
           token: ${{ secrets.US_APP_READ_TOKEN }}
           persist-credentials: false
           path: private-app
+          fetch-depth: 2
+      - name: Confirm US-only application changes
+        working-directory: private-app
+        run: |
+          git diff --name-only HEAD^ HEAD | tee "$RUNNER_TEMP/nyse-app-files.txt"
+          if grep -Ev '^(us-stocks/|api/us-stocks\.js$)' "$RUNNER_TEMP/nyse-app-files.txt"; then
+            echo "::error::Unexpected non-US application change"
+            exit 1
+          fi
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -45,7 +54,7 @@ jobs:
       - name: Financial and storage regression
         working-directory: private-app
         run: |
-          node --test us-stocks/financial-consistency-v2.test.js us-stocks/regression.test.js us-stocks/github-store.test.js us-stocks/sec-ingestion.test.js us-stocks/sec-screening.test.js us-stocks/excel.test.js us-stocks/export.test.js us-stocks/combined-financial-recovery.test.js us-stocks/market.test.js us-stocks/precision.test.js
+          node --test us-stocks/financial-consistency-v2.test.js us-stocks/regression.test.js us-stocks/github-store.test.js us-stocks/sec-ingestion.test.js us-stocks/sec-screening.test.js us-stocks/excel.test.js us-stocks/export.test.js us-stocks/combined-financial-recovery.test.js us-stocks/market.test.js us-stocks/precision.test.js us-stocks/final-recovery.test.js
       - name: Isolated checkpoint regression
         env:
           US_TEST_APP: ${{ github.workspace }}/private-app
@@ -63,7 +72,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: IgnitedMinds-Team/stockanalysis
-          ref: 51cd69cbd0e94befb45472e994254b93b1bc1bc0
+          ref: 7b85fd02269c339b9721e6295a46c248abed62ec
           token: ${{ secrets.US_APP_READ_TOKEN }}
           persist-credentials: false
           path: private-app
@@ -97,14 +106,21 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: IgnitedMinds-Team/stockanalysis
-          ref: 51cd69cbd0e94befb45472e994254b93b1bc1bc0
+          ref: 7b85fd02269c339b9721e6295a46c248abed62ec
           token: ${{ secrets.US_APP_READ_TOKEN }}
           persist-credentials: false
           path: private-app
       - uses: actions/checkout@v4
         with:
           repository: IgnitedMinds-Team/stockanalysis
-          ref: d46427e7c0d18c614fb11ed6065177e3f760d77a
+          ref: 51cd69cbd0e94befb45472e994254b93b1bc1bc0
+          token: ${{ secrets.US_APP_READ_TOKEN }}
+          persist-credentials: false
+          path: prior-app
+      - uses: actions/checkout@v4
+        with:
+          repository: IgnitedMinds-Team/stockanalysis
+          ref: 1bb783558f1c792abea620da73e01e9bc39d05a8
           token: ${{ secrets.US_APP_READ_TOKEN }}
           persist-credentials: false
           sparse-checkout: us-data/v1
@@ -113,7 +129,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: IgnitedMinds-Team/stockanalysis
-          ref: us-stock-data-nyse-recovery-20261219
+          ref: us-stock-data-nyse-final-recovery-20261219
           token: ${{ secrets.US_GITHUB_DATA_TOKEN }}
           persist-credentials: true
           sparse-checkout: us-data/v1
@@ -121,7 +137,7 @@ jobs:
           path: staged
       - uses: actions/checkout@v4
         with:
-          ref: 41366625e27ca415e3cc4cabca766057690188fb
+          ref: 5780a89aba379e7d4ba22bbcd746d897eb5a1475
           persist-credentials: false
           path: scraper
       - uses: actions/setup-node@v4
@@ -131,17 +147,12 @@ jobs:
         with:
           python-version: '3.12'
       - run: pip install requests
-      - name: Recover SEC evidence and persist checkpoints on isolated private branch
-        env:
-          SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
-        run: |
-          set -o pipefail
-          python -u scraper/us_stocks/nyse_recovery.py private-app staged "$RUNNER_TEMP/nyse" sec 2>&1 | tee "$RUNNER_TEMP/nyse-recovery.log" | grep --line-buffered -E '^NYSE_(PENDING=[0-9]+|BATCH_STAGED=[0-9]+|CHECKPOINT [0-9]+/[0-9]+ \{.*\})$'
       - name: Collect and store verified public EOD and split evidence on candidate branch
         env:
           US_MARKET_SNAPSHOT: ${{ runner.temp }}/nyse/market-snapshot.json
         run: |
           set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/nyse"
           if node scraper/us_stocks/nyse_recovery.mjs market-ready private-app staged/us-data/v1 > "$RUNNER_TEMP/nyse-market.log" 2>&1; then
             grep -E '^NYSE_MARKET_REUSE=[0-9-]+ QUOTES=[0-9]+$' "$RUNNER_TEMP/nyse-market.log"
           else
@@ -151,16 +162,16 @@ jobs:
               exit 1
             fi
           fi
-      - name: Recover additional same-filing metric evidence on isolated branch
+      - name: Recover missing applicable financial and public SEC research evidence
         env:
           SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
         run: |
           set -o pipefail
-          python -u scraper/us_stocks/nyse_recovery.py private-app staged "$RUNNER_TEMP/nyse" precision 2>&1 | tee "$RUNNER_TEMP/nyse-precision.log" | grep --line-buffered -E '^NYSE_PRECISION_(PENDING=[0-9]+|BATCH=[0-9]+|CHECKPOINT [0-9]+/[0-9]+ \{.*\})$'
+          python -u scraper/us_stocks/nyse_recovery.py private-app staged "$RUNNER_TEMP/nyse" final 2>&1 | tee "$RUNNER_TEMP/nyse-final.log" | grep --line-buffered -E '^NYSE_FINAL_(PENDING=[0-9]+|BATCH=[0-9]+|CHECKPOINT [0-9]+/[0-9]+ \{.*\}|SYY_ERROR=[A-Za-z_]+:[A-Za-z_]+)$'
       - name: Reprocess all screening rounds and ranking and audit persisted data
         run: |
           set -euo pipefail
-          if node scraper/us_stocks/nyse_recovery.mjs audit private-app staged/us-data/v1 baseline/us-data/v1 > "$RUNNER_TEMP/nyse-audit.log" 2>&1; then
+          if node scraper/us_stocks/nyse_recovery.mjs audit private-app staged/us-data/v1 baseline/us-data/v1 prior-app > "$RUNNER_TEMP/nyse-audit.log" 2>&1; then
             grep -E '^(\{"checkpoint":|NYSE_AUDIT_GATE=[a-z_]+$)' "$RUNNER_TEMP/nyse-audit.log"
           else
             grep -E '^(\{"checkpoint":|NYSE_AUDIT_GATE=[a-z_]+$)' "$RUNNER_TEMP/nyse-audit.log" || true
@@ -169,7 +180,7 @@ jobs:
           fi
       - name: Remove private files from runner
         if: always()
-        run: rm -rf private-app baseline staged scraper "$RUNNER_TEMP/nyse" "$RUNNER_TEMP/nyse-recovery.log" "$RUNNER_TEMP/nyse-market.log" "$RUNNER_TEMP/nyse-audit.log" "$RUNNER_TEMP/nyse-precision.log"
+        run: rm -rf private-app prior-app baseline staged scraper "$RUNNER_TEMP/nyse" "$RUNNER_TEMP/nyse-recovery.log" "$RUNNER_TEMP/nyse-market.log" "$RUNNER_TEMP/nyse-audit.log" "$RUNNER_TEMP/nyse-final.log"
   sample:
     needs: regression
     if: github.ref == 'refs/heads/main'
@@ -179,13 +190,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 41366625e27ca415e3cc4cabca766057690188fb
+          ref: 5780a89aba379e7d4ba22bbcd746d897eb5a1475
           persist-credentials: false
           path: scraper
       - uses: actions/checkout@v4
         with:
           repository: IgnitedMinds-Team/stockanalysis
-          ref: 51cd69cbd0e94befb45472e994254b93b1bc1bc0
+          ref: 7b85fd02269c339b9721e6295a46c248abed62ec
           token: ${{ secrets.US_APP_READ_TOKEN }}
           persist-credentials: false
           path: private-app
@@ -256,3 +267,4 @@ jobs:
       - name: Cleanup private files
         if: always()
         run: rm -rf private-app scraper sample-evidence.json
+
