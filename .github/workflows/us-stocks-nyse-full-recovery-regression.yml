@@ -18,13 +18,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 5780a89aba379e7d4ba22bbcd746d897eb5a1475
+          ref: 109e5f2d1b34dbc40bed5d8ec7af6e7121cdfbad
           persist-credentials: false
           path: scraper
       - uses: actions/checkout@v4
         with:
           repository: IgnitedMinds-Team/stockanalysis
-          ref: 7b85fd02269c339b9721e6295a46c248abed62ec
+          ref: 9636ea2c82ef1d541cc8b6a2c6ad349236ebc744
           token: ${{ secrets.US_APP_READ_TOKEN }}
           persist-credentials: false
           path: private-app
@@ -72,7 +72,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: IgnitedMinds-Team/stockanalysis
-          ref: 7b85fd02269c339b9721e6295a46c248abed62ec
+          ref: 9636ea2c82ef1d541cc8b6a2c6ad349236ebc744
           token: ${{ secrets.US_APP_READ_TOKEN }}
           persist-credentials: false
           path: private-app
@@ -106,21 +106,21 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: IgnitedMinds-Team/stockanalysis
-          ref: 7b85fd02269c339b9721e6295a46c248abed62ec
+          ref: 9636ea2c82ef1d541cc8b6a2c6ad349236ebc744
           token: ${{ secrets.US_APP_READ_TOKEN }}
           persist-credentials: false
           path: private-app
       - uses: actions/checkout@v4
         with:
           repository: IgnitedMinds-Team/stockanalysis
-          ref: 51cd69cbd0e94befb45472e994254b93b1bc1bc0
+          ref: 7b85fd02269c339b9721e6295a46c248abed62ec
           token: ${{ secrets.US_APP_READ_TOKEN }}
           persist-credentials: false
           path: prior-app
       - uses: actions/checkout@v4
         with:
           repository: IgnitedMinds-Team/stockanalysis
-          ref: 1bb783558f1c792abea620da73e01e9bc39d05a8
+          ref: db2276d86e19d587bf2d0e38ad69134af8197b73
           token: ${{ secrets.US_APP_READ_TOKEN }}
           persist-credentials: false
           sparse-checkout: us-data/v1
@@ -137,7 +137,7 @@ jobs:
           path: staged
       - uses: actions/checkout@v4
         with:
-          ref: 5780a89aba379e7d4ba22bbcd746d897eb5a1475
+          ref: 109e5f2d1b34dbc40bed5d8ec7af6e7121cdfbad
           persist-credentials: false
           path: scraper
       - uses: actions/setup-node@v4
@@ -190,13 +190,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 5780a89aba379e7d4ba22bbcd746d897eb5a1475
+          ref: 109e5f2d1b34dbc40bed5d8ec7af6e7121cdfbad
           persist-credentials: false
           path: scraper
       - uses: actions/checkout@v4
         with:
           repository: IgnitedMinds-Team/stockanalysis
-          ref: 7b85fd02269c339b9721e6295a46c248abed62ec
+          ref: 9636ea2c82ef1d541cc8b6a2c6ad349236ebc744
           token: ${{ secrets.US_APP_READ_TOKEN }}
           persist-credentials: false
           path: private-app
