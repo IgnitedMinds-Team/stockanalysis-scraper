@@ -18,7 +18,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: IgnitedMinds-Team/stockanalysis
-          ref: 21a881f2a7f88e44425ff8db830d4136dc962e6a
+          ref: 016ec109bcd788ee072a1bdecadbb8447428191d
           token: ${{ secrets.US_APP_READ_TOKEN }}
           persist-credentials: false
           path: private-app
@@ -40,6 +40,26 @@ jobs:
         working-directory: private-app
         run: |
           node --test us-stocks/financial-consistency-v2.test.js us-stocks/regression.test.js us-stocks/github-store.test.js us-stocks/sec-ingestion.test.js us-stocks/sec-screening.test.js us-stocks/excel.test.js us-stocks/export.test.js us-stocks/combined-financial-recovery.test.js us-stocks/market.test.js
+      - name: Cleanup
+        if: always()
+        run: rm -rf private-app scraper
+  browser:
+    needs: regression
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: us-private-regression
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: IgnitedMinds-Team/stockanalysis
+          ref: 016ec109bcd788ee072a1bdecadbb8447428191d
+          token: ${{ secrets.US_APP_READ_TOKEN }}
+          persist-credentials: false
+          path: private-app
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
       - name: Browser navigation and US column alignment
         working-directory: private-app
         run: |
@@ -54,7 +74,7 @@ jobs:
           fi
       - name: Cleanup
         if: always()
-        run: rm -rf private-app scraper "$RUNNER_TEMP/us-browser-deps" "$RUNNER_TEMP/us-browser.log" 
+        run: rm -rf private-app "$RUNNER_TEMP/us-browser-deps" "$RUNNER_TEMP/us-browser.log"
   audit:
     needs: regression
     if: github.ref == 'refs/heads/main'
@@ -65,7 +85,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: IgnitedMinds-Team/stockanalysis
-          ref: 21a881f2a7f88e44425ff8db830d4136dc962e6a
+          ref: 016ec109bcd788ee072a1bdecadbb8447428191d
           token: ${{ secrets.US_APP_READ_TOKEN }}
           persist-credentials: false
           path: private-app
@@ -139,7 +159,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: IgnitedMinds-Team/stockanalysis
-          ref: 21a881f2a7f88e44425ff8db830d4136dc962e6a
+          ref: 016ec109bcd788ee072a1bdecadbb8447428191d
           token: ${{ secrets.US_APP_READ_TOKEN }}
           persist-credentials: false
           path: private-app
