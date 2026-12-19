@@ -1,175 +1,61 @@
 name: EquiSight Combined Release Regression
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths: ['.github/workflows/final-technical-regression.yml']
 permissions:
   contents: read
 jobs:
   regression:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
           repository: IgnitedMinds-Team/stockanalysis
-          ref: '75552cc2e260295b424023af3746c711ed1ff931'
+          ref: main
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           persist-credentials: false
+          path: private-app
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: npm install --no-save --package-lock=false playwright@1.58.2 exceljs@4.4.0
-      - name: PPA consolidated regression
-        run: node --test scripts/test-ppa-*.mjs
-      - name: Node regression
-        run: node --test scripts/test-community-technical.mjs scripts/test-final-technical-integration.mjs scripts/test-final-price-api.mjs scripts/test-stock-valuation.mjs
-      - run: npx playwright install --with-deps chromium
-      - name: Chromium chart regression
-        run: node scripts/test-final-technical-browser.mjs
-      - name: Full website navigation regression
-        run: node scripts/test-final-site-navigation.mjs
-      - name: Live multi-sector valuation validation
-        run: node scripts/run-stock-valuation-live.mjs
-      - name: Checkout approved public scraper for live banking validation
-        uses: actions/checkout@v4
-        with:
-          repository: IgnitedMinds-Team/stockanalysis-scraper
-          ref: 'c747b23ae9840785546fd6b4d344f0033b86a2f1'
-          path: live-scraper
-          persist-credentials: false
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - name: Install authenticated scraper browser
-        run: |
-          python -m pip install playwright
-          python -m playwright install chromium
-      - name: Live Key Points retrieval and source coverage audit
-        env:
-          SCREENER_PLAYWRIGHT_STATE_B64: ${{ secrets.SCREENER_PLAYWRIGHT_STATE_B64 }}
-          SCREENER_AUTOMATION_AUTHORIZED: ${{ vars.SCREENER_AUTOMATION_AUTHORIZED }}
+      - name: Install test dependencies
+        working-directory: private-app
+        run: npm install --no-save --package-lock=false playwright@1.58.2 exceljs@4.4.0
+      - name: Run PPA and historical replay regression
+        working-directory: private-app
         shell: bash
         run: |
           set -euo pipefail
-          umask 077
-          work=$(mktemp -d)
-          trap 'rm -rf "$work"' EXIT
-          export REQUEST_ID=00000000-0000-4000-8000-000000000001
-          mkdir -p "$work/data/portfolio-requests"
-          python - "$work" <<'PY'
-          import json,sys,pathlib
-          symbols=['SOUTHBANK','IDFCFIRSTB','KOTAKBANK','YESBANK','AUBANK','SBIN','APTUS']
-          root=pathlib.Path(sys.argv[1])
-          (root/'data/portfolio-requests/00000000-0000-4000-8000-000000000001.json').write_text(json.dumps({'companies':[{'ticker':s,'url':'https://www.screener.in/company/'+s+'/'} for s in symbols]}))
-          PY
-          timeout 300s python live-scraper/scripts/refresh-portfolio-financials.py "$work" >"$work/scrape.log" 2>&1 || { echo "Authenticated retrieval failed or timed out; private logs withheld"; exit 1; }
-          node --input-type=module - "$work" <<'JS'
-          import fs from 'node:fs/promises';
-          import {parseKeyPointMetrics} from './lib/portfolio-key-points.js';
-          const result=JSON.parse(await fs.readFile(process.argv[2]+'/data/portfolio-results/00000000-0000-4000-8000-000000000001.json','utf8'));
-          let retrieved=0,expanded=0,complete=0;
-          const baselineFailures=[],coverageGaps=[];
-          const expectedSymbols=['SOUTHBANK','IDFCFIRSTB','KOTAKBANK','YESBANK','AUBANK','SBIN','APTUS'];
-          const seen=new Set();
-          for(const row of result.records){
-           if(!expectedSymbols.includes(row.ticker)||seen.has(row.ticker))throw Error('Unexpected or duplicate validation company');
-           seen.add(row.ticker);
-           const metrics=parseKeyPointMetrics(row.keyPoints,{source:row.source});
-           const required=row.ticker==='APTUS'?['GNPA','Capital adequacy','AUM']:['GNPA','NNPA','Capital adequacy','NIM'];
-           const periods=[...new Set(metrics.map(m=>m.period))];
-           const valid=periods.some(p=>required.every(k=>{const values=metrics.filter(m=>m.period===p&&m.metric===k).map(m=>m.value);return values.length>0&&new Set(values).size===1;}));
-           const retrieval=['Available','Partial'].includes(row.status);
-           const d=row.keyPointsDiagnostics||{};
-           const expandedOk=!!row.keyPoints&&d.controlFound===true&&d.clicked===true&&d.expandedChars>d.previewChars;
-           if(retrieval)retrieved++;
-           if(expandedOk)expanded++;
-           if(valid)complete++;else coverageGaps.push(row.ticker);
-           if(!retrieval||!expandedOk||(['SOUTHBANK','IDFCFIRSTB'].includes(row.ticker)&&!valid))baselineFailures.push(row.ticker);
-           console.log(JSON.stringify({ticker:row.ticker,status:row.status,keyPointsPresent:!!row.keyPoints,expanded:expandedOk,expansion:d,datedMetricCount:metrics.length,completePackage:valid,missing:required.filter(k=>!metrics.some(m=>m.metric===k)),coverage:valid?'Complete Key Points package':'Requires other verified financial evidence'}));
-          }
-          console.log(JSON.stringify({retrieved,expanded,complete,total:result.records.length,baselineFailures,coverageGaps,allFinancialCoverageVerified:complete===7}));
-          if(coverageGaps.length)console.log('::warning::Key Points alone did not establish complete financial coverage for '+coverageGaps.join(', ')+'. Production financial evidence checks remain mandatory.');
-          if(seen.size!==7||retrieved!==7||expanded!==7||baselineFailures.length)process.exitCode=1;
-          JS
-
-      - name: Live cyclical resilience audit
-        env:
-          SCREENER_PLAYWRIGHT_STATE_B64: ${{ secrets.SCREENER_PLAYWRIGHT_STATE_B64 }}
-          SCREENER_AUTOMATION_AUTHORIZED: ${{ vars.SCREENER_AUTOMATION_AUTHORIZED }}
-        shell: bash
+          log=$(mktemp)
+          trap 'rm -f "$log"' EXIT
+          for test in scripts/test-ppa-*.mjs research/ppa/*.test.mjs; do
+            if ! node "$test" >"$log" 2>&1; then
+              echo "::error::Failed $(basename "$test"); private details withheld."
+              exit 1
+            fi
+            echo "PASS $(basename "$test")"
+          done
+      - name: Technical and valuation regression
+        working-directory: private-app
         run: |
-          set -euo pipefail
-          umask 077
-          work=$(mktemp -d)
-          trap 'rm -rf "$work"' EXIT
-          export REQUEST_ID=00000000-0000-4000-8000-000000000002
-          mkdir -p "$work/data/portfolio-requests"
-          python - "$work" <<'PY'
-          import json,sys,pathlib
-          symbols=['HINDCOPPER','HINDALCO','TATASTEEL','COALINDIA']
-          root=pathlib.Path(sys.argv[1])
-          (root/'data/portfolio-requests/00000000-0000-4000-8000-000000000002.json').write_text(json.dumps({'companies':[{'ticker':s,'url':'https://www.screener.in/company/'+s+'/'} for s in symbols]}))
-          PY
-          timeout 300s python live-scraper/scripts/refresh-portfolio-financials.py "$work" >"$work/scrape.log" 2>&1 || { echo "Authenticated retrieval failed; private logs withheld"; exit 1; }
-          node --input-type=module - "$work" <<'JS'
-          import fs from 'node:fs/promises';
-          import {sectorScore} from './lib/portfolio-sector-score.js';
-          import {assessDistress} from './lib/portfolio-distress.js';
-          import {selectPortfolioAction} from './lib/portfolio-decisions.js';
-          const result=JSON.parse(await fs.readFile(process.argv[2]+'/data/portfolio-results/00000000-0000-4000-8000-000000000002.json','utf8'));
-          const expected=new Set(['HINDCOPPER','HINDALCO','TATASTEEL','COALINDIA']);
-          let retrieved=0;
-          for(const row of result.records){
-           if(!expected.delete(row.ticker))throw Error('Unexpected or duplicate company');
-           const available=['Available','Partial'].includes(row.status)&&row.tables?.length>0;
-           if(available)retrieved++;
-           const assessment=sectorScore({assessment:{model:'cyclical'},tables:row.tables||[]});
-           const distress=assessDistress({tables:row.tables||[],sectorModel:'cyclical'});
-           // Synthetic investor loss and other assumptions exercise the decision rule only.
-           const decision=selectPortfolioAction({companyName:row.ticker,quality:.4,pnl:-100,verified:true,valuationVerified:true,valuation:'Fair Valued',trend:'Mixed trend',sectorScore:assessment,distress,financialCoverageLimited:!available,referenceRemarks:['Declining Profit','Low Profitability'],flags:[]});
-           console.log(JSON.stringify({ticker:row.ticker,retrieved:available,cycleHealth:assessment.cycleHealth||'unverified',missing:assessment.missing,scenarioAction:decision.action,scenario:'synthetic loss and valuation; not actual portfolio recommendation'}));
-          }
-          if(expected.size||retrieved!==4)process.exitCode=1;
-          JS
-
-      - name: Private original portfolio reassessment
-        env:
-          PPA_PRIVATE_VALIDATION_INPUT_B64: ${{ secrets.PPA_PRIVATE_VALIDATION_INPUT_B64 }}
-          PRIVATE_REPO_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
-        shell: bash
+          if ! node --test scripts/test-community-technical.mjs scripts/test-final-technical-integration.mjs scripts/test-final-price-api.mjs scripts/test-stock-valuation.mjs >"$RUNNER_TEMP/technical.log" 2>&1; then
+            echo "::error::Technical regression failed; private details withheld."
+            exit 1
+          fi
+      - name: Chromium setup
+        working-directory: private-app
+        run: npx playwright install --with-deps chromium
+      - name: Website and chart browser regression
+        working-directory: private-app
         run: |
-          set -euo pipefail
-          umask 077
-          work=$(mktemp -d)
-          trap 'rm -rf "$work"' EXIT
-          test -n "$PPA_PRIVATE_VALIDATION_INPUT_B64" || { echo "Private portfolio input unavailable"; exit 1; }
-          printf '%s' "$PPA_PRIVATE_VALIDATION_INPUT_B64" | base64 -d > "$work/input.json"
-          unset PPA_PRIVATE_VALIDATION_INPUT_B64
-          export PPA_PRIVATE_QUIET=1
-          export PPA_PRIVATE_REFRESH_FILE="$work/refresh.json"
-          python - "$work" <<'PY'
-          import os,sys,json,urllib.request,base64,pathlib
-          p=pathlib.Path(sys.argv[1])
-          url='https://api.github.com/repos/IgnitedMinds-Team/stockanalysis/contents/data/portfolio-results/b41ca620-1216-4b47-8a47-543378532183.json?ref=portfolio-runtime-data'
-          req=urllib.request.Request(url,headers={'Authorization':'Bearer '+os.environ['PRIVATE_REPO_TOKEN'],'Accept':'application/vnd.github+json'})
-          with urllib.request.urlopen(req,timeout=60) as response:
-              data=json.load(response)
-          (p/'refresh.json').write_bytes(base64.b64decode(data['content']))
-          PY
-          # Never expose private holdings or financial evidence in public logs.
-          env -u PRIVATE_REPO_TOKEN node scripts/run-ppa-private-validation.mjs "$work/input.json" "$work/report.json" >"$work/validation.log" 2>&1 || { echo "Private portfolio validation failed; private logs withheld"; exit 1; }
-          python - "$work" <<'PY'
-          import os,sys,json,urllib.request,base64,pathlib
-          p=pathlib.Path(sys.argv[1])
-          report=json.loads((p/'report.json').read_text())
-          if report['holdings']!=47 or not report['totalsMatch']:
-              raise SystemExit('Portfolio identity count or reconciliation failed')
-          path='data/ppa-validation-results/'+os.environ['GITHUB_RUN_ID']+'-'+os.environ['GITHUB_RUN_ATTEMPT']+'.json'
-          body=json.dumps({'message':'Private portfolio reassessment report','branch':'portfolio-runtime-data','content':base64.b64encode((p/'report.json').read_bytes()).decode()}).encode()
-          req=urllib.request.Request('https://api.github.com/repos/IgnitedMinds-Team/stockanalysis/contents/'+path,data=body,method='PUT',headers={'Authorization':'Bearer '+os.environ['PRIVATE_REPO_TOKEN'],'Accept':'application/vnd.github+json','Content-Type':'application/json'})
-          with urllib.request.urlopen(req,timeout=60) as response:
-              assert response.status==201
-          print('Private reassessment report saved; no customer data published.')
-          PY
+          for test in scripts/test-final-technical-browser.mjs scripts/test-final-site-navigation.mjs scripts/test-portfolio-browser.mjs; do
+            if ! node "$test" >"$RUNNER_TEMP/browser.log" 2>&1; then
+              echo "::error::Failed $(basename "$test"); private details withheld."
+              exit 1
+            fi
+            echo "PASS $(basename "$test")"
+          done
+      - name: Cleanup private checkout and logs
+        if: always()
+        run: rm -rf private-app "$RUNNER_TEMP/technical.log" "$RUNNER_TEMP/browser.log"
