@@ -41,7 +41,7 @@ def collect_quotes(session, today=None, page_size=200):
     today=today or datetime.now(timezone.utc).date()
     if not 1<=page_size<=500:raise ValueError("Invalid page size")
     # Use a completed provider session. Do not mix individual stale closes.
-    result=query(session,"SELECT MAX(date) AS latest FROM ohlcv WHERE date < '"+today.isoformat()+"'")
+    result=query(session,"SELECT date AS latest FROM ohlcv WHERE act_symbol='AAPL' AND date < '"+today.isoformat()+"' ORDER BY date DESC LIMIT 1")
     if len(result)!=1: raise ValueError("No complete EOD session")
     session_date=day(result[0]["latest"])
     if not 1<=(today-session_date).days<=7:raise ValueError("Stale EOD session")
