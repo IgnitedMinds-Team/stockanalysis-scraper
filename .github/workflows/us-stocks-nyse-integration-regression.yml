@@ -12,7 +12,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 2357a3417fa711862b7a93787bb93ea817f7a9ac
+          ref: 7f9e4756ae216644429e2af669fa23fd7f6f08d6
           persist-credentials: false
           path: scraper
       - uses: actions/checkout@v4
@@ -103,7 +103,7 @@ jobs:
           node-version: '22'
       - uses: actions/checkout@v4
         with:
-          ref: 2357a3417fa711862b7a93787bb93ea817f7a9ac
+          ref: 7f9e4756ae216644429e2af669fa23fd7f6f08d6
           persist-credentials: false
           path: scraper
       - uses: actions/setup-python@v5
@@ -175,7 +175,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 2357a3417fa711862b7a93787bb93ea817f7a9ac
+          ref: 7f9e4756ae216644429e2af669fa23fd7f6f08d6
           persist-credentials: false
           path: scraper
       - uses: actions/checkout@v4
