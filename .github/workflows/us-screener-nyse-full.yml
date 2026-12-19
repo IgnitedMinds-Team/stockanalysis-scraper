@@ -1,5 +1,8 @@
 name: US Screener - NYSE Full Collection
 on:
+  push:
+    branches: [main]
+    paths: ['.github/us-collection-dispatch/20261219-production-refresh.txt']
   workflow_dispatch:
     inputs:
       collection_id:
