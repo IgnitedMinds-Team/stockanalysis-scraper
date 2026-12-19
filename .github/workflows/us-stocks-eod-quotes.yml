@@ -1,0 +1,59 @@
+name: US Stocks - EOD Market Quotes
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the CC BY-SA market snapshot to the separate private data branch (main only)
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: us-stock-eod-market
+  cancel-in-progress: false
+jobs:
+  quotes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install requests
+      - run: python -m unittest discover -s us_stocks -p 'test_market.py'
+      - run: python us_stocks/market.py
+      - name: Keep separate CC BY-SA snapshot for manual validation or publication
+        uses: actions/upload-artifact@v4
+        with:
+          name: us-eod-cc-by-sa
+          path: market-snapshot.json
+          retention-days: 7
+  publish:
+    needs: quotes
+    if: github.ref == 'refs/heads/main' && inputs.publish
+    runs-on: ubuntu-latest
+    environment: us-private-collection
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: IgnitedMinds-Team/stockanalysis
+          ref: main
+          token: ${{ secrets.US_APP_READ_TOKEN }}
+          persist-credentials: false
+          path: private-app
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/download-artifact@v4
+        with:
+          name: us-eod-cc-by-sa
+      - name: Publish market-only data
+        env:
+          US_GITHUB_DATA_TOKEN: ${{ secrets.US_GITHUB_DATA_TOKEN }}
+          US_GITHUB_DATA_BRANCH: us-stock-data
+        run: |
+          node -e 'const fs=require("fs");process.stdout.write(JSON.stringify({action:"market_publish",snapshot:JSON.parse(fs.readFileSync("market-snapshot.json","utf8"))}))' | node private-app/us-stocks/collector-bridge.js

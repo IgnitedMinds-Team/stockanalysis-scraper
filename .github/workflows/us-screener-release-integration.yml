@@ -1,0 +1,91 @@
+name: US Screener - Release Integration Regression
+on:
+  workflow_dispatch:
+concurrency:
+  group: us-release-integration
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    environment: us-private-regression
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: release/us-screener-20261219
+          persist-credentials: false
+          path: scraper
+      - uses: actions/checkout@v4
+        with:
+          repository: IgnitedMinds-Team/stockanalysis
+          ref: ae8bef3d63c84f9aedba151a9462caad75381231
+          token: ${{ secrets.US_APP_READ_TOKEN }}
+          persist-credentials: false
+          path: private-app
+          fetch-depth: 0
+      - name: Confirm US-only application changes
+        working-directory: private-app
+        run: |
+          git diff --name-only 1bf220e75f2c790a906ff33be0a22b55973c224c HEAD | tee "$RUNNER_TEMP/nyse-app-files.txt"
+          if grep -Ev '^(us-stocks/|api/us-stocks\.js$|index\.html$)' "$RUNNER_TEMP/nyse-app-files.txt"; then
+            echo "::error::Unexpected non-US application change"
+            exit 1
+          fi
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: SEC extraction regression
+        working-directory: scraper
+        run: |
+          python -m pip install requests openpyxl
+          python -m unittest discover -s us_stocks -p 'test_*.py'
+      - name: Install application dependencies
+        working-directory: private-app
+        run: npm install --no-audit --no-fund --no-save exceljs
+      - name: Financial and storage regression
+        working-directory: private-app
+        run: |
+          node --test us-stocks/financial-consistency-v2.test.js us-stocks/regression.test.js us-stocks/github-store.test.js us-stocks/sec-ingestion.test.js us-stocks/sec-screening.test.js us-stocks/excel.test.js us-stocks/export.test.js us-stocks/combined-financial-recovery.test.js us-stocks/market.test.js us-stocks/precision.test.js us-stocks/final-recovery.test.js
+      - name: Isolated checkpoint regression
+        env:
+          US_TEST_APP: ${{ github.workspace }}/private-app
+        run: node --test scraper/us_stocks/nyse_recovery.test.mjs
+      - name: Cleanup
+        if: always()
+        run: rm -rf private-app scraper
+  browser:
+    needs: regression
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: us-private-regression
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: IgnitedMinds-Team/stockanalysis
+          ref: ae8bef3d63c84f9aedba151a9462caad75381231
+          token: ${{ secrets.US_APP_READ_TOKEN }}
+          persist-credentials: false
+          path: private-app
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Browser navigation and US column alignment
+        working-directory: private-app
+        run: |
+          npm install --prefix "$RUNNER_TEMP/us-browser-deps" --no-audit --no-fund --ignore-scripts playwright@1.58.2
+          export US_PLAYWRIGHT_PATH="$RUNNER_TEMP/us-browser-deps/node_modules/playwright"
+          "$RUNNER_TEMP/us-browser-deps/node_modules/.bin/playwright" install --with-deps chromium
+          if node us-stocks/browser.test.js > "$RUNNER_TEMP/us-browser.log" 2>&1; then
+            echo "US browser regression passed."
+          else
+            grep -E '^BROWSER_STAGE=[a-z-]+$' "$RUNNER_TEMP/us-browser.log" || true
+            exit 1
+          fi
+      - name: Cleanup
+        if: always()
+        run: rm -rf private-app "$RUNNER_TEMP/us-browser-deps" "$RUNNER_TEMP/us-browser.log"
