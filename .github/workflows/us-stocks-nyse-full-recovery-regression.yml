@@ -1,0 +1,258 @@
+name: US Stocks - NYSE Final Coverage and Ranking Regression
+on:
+  workflow_dispatch:
+concurrency:
+  group: us-stock-data-nyse-recovery-20261219
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  regression:
+    if: github.ref == 'refs/heads/fix/nyse-final-coverage-ranking'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    environment: us-private-regression
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          path: scraper
+      - uses: actions/checkout@v4
+        with:
+          repository: IgnitedMinds-Team/stockanalysis
+          ref: 7b85fd02269c339b9721e6295a46c248abed62ec
+          token: ${{ secrets.US_APP_READ_TOKEN }}
+          persist-credentials: false
+          path: private-app
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: SEC extraction regression
+        working-directory: scraper
+        run: |
+          python -m pip install requests openpyxl
+          python -m unittest discover -s us_stocks -p 'test_*.py'
+      - name: Install application dependencies
+        working-directory: private-app
+        run: npm install --no-audit --no-fund --no-save exceljs
+      - name: Financial and storage regression
+        working-directory: private-app
+        run: |
+          node --test us-stocks/financial-consistency-v2.test.js us-stocks/regression.test.js us-stocks/github-store.test.js us-stocks/sec-ingestion.test.js us-stocks/sec-screening.test.js us-stocks/excel.test.js us-stocks/export.test.js us-stocks/combined-financial-recovery.test.js us-stocks/market.test.js us-stocks/precision.test.js us-stocks/final-recovery.test.js
+      - name: Isolated checkpoint regression
+        env:
+          US_TEST_APP: ${{ github.workspace }}/private-app
+        run: node --test scraper/us_stocks/nyse_recovery.test.mjs
+      - name: Cleanup
+        if: always()
+        run: rm -rf private-app scraper
+  browser:
+    needs: regression
+    if: github.ref == 'refs/heads/fix/nyse-final-coverage-ranking'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: us-private-regression
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: IgnitedMinds-Team/stockanalysis
+          ref: 7b85fd02269c339b9721e6295a46c248abed62ec
+          token: ${{ secrets.US_APP_READ_TOKEN }}
+          persist-credentials: false
+          path: private-app
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Browser navigation and US column alignment
+        working-directory: private-app
+        run: |
+          npm install --prefix "$RUNNER_TEMP/us-browser-deps" --no-audit --no-fund --ignore-scripts playwright@1.58.2
+          export US_PLAYWRIGHT_PATH="$RUNNER_TEMP/us-browser-deps/node_modules/playwright"
+          "$RUNNER_TEMP/us-browser-deps/node_modules/.bin/playwright" install --with-deps chromium
+          if node us-stocks/browser.test.js > "$RUNNER_TEMP/us-browser.log" 2>&1; then
+            echo "US browser regression passed."
+          else
+            grep -E '^BROWSER_STAGE=[a-z-]+$' "$RUNNER_TEMP/us-browser.log" || true
+            exit 1
+          fi
+      - name: Cleanup
+        if: always()
+        run: rm -rf private-app "$RUNNER_TEMP/us-browser-deps" "$RUNNER_TEMP/us-browser.log"
+  audit:
+    needs: regression
+    if: github.ref == 'refs/heads/fix/nyse-final-coverage-ranking'
+    runs-on: ubuntu-24.04
+    environment: us-private-collection
+    timeout-minutes: 330
+    env:
+      NODE_OPTIONS: --max-old-space-size=6144
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: IgnitedMinds-Team/stockanalysis
+          ref: 7b85fd02269c339b9721e6295a46c248abed62ec
+          token: ${{ secrets.US_APP_READ_TOKEN }}
+          persist-credentials: false
+          path: private-app
+      - uses: actions/checkout@v4
+        with:
+          repository: IgnitedMinds-Team/stockanalysis
+          ref: 51cd69cbd0e94befb45472e994254b93b1bc1bc0
+          token: ${{ secrets.US_APP_READ_TOKEN }}
+          persist-credentials: false
+          path: prior-app
+      - uses: actions/checkout@v4
+        with:
+          repository: IgnitedMinds-Team/stockanalysis
+          ref: 1bb783558f1c792abea620da73e01e9bc39d05a8
+          token: ${{ secrets.US_APP_READ_TOKEN }}
+          persist-credentials: false
+          sparse-checkout: us-data/v1
+          sparse-checkout-cone-mode: false
+          path: baseline
+      - uses: actions/checkout@v4
+        with:
+          repository: IgnitedMinds-Team/stockanalysis
+          ref: us-stock-data-nyse-final-recovery-20261219
+          token: ${{ secrets.US_GITHUB_DATA_TOKEN }}
+          persist-credentials: true
+          sparse-checkout: us-data/v1
+          sparse-checkout-cone-mode: false
+          path: staged
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          path: scraper
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install requests
+      - name: Collect and store verified public EOD and split evidence on candidate branch
+        env:
+          US_MARKET_SNAPSHOT: ${{ runner.temp }}/nyse/market-snapshot.json
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/nyse"
+          if node scraper/us_stocks/nyse_recovery.mjs market-ready private-app staged/us-data/v1 > "$RUNNER_TEMP/nyse-market.log" 2>&1; then
+            grep -E '^NYSE_MARKET_REUSE=[0-9-]+ QUOTES=[0-9]+$' "$RUNNER_TEMP/nyse-market.log"
+          else
+            python scraper/us_stocks/market.py
+            if ! python scraper/us_stocks/nyse_recovery.py private-app staged "$RUNNER_TEMP/nyse" market > "$RUNNER_TEMP/nyse-market.log" 2>&1; then
+              echo "::error::Candidate market snapshot failed validation; SEC checkpoints remain saved."
+              exit 1
+            fi
+          fi
+      - name: Recover missing applicable financial and public SEC research evidence
+        env:
+          SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
+        run: |
+          set -o pipefail
+          python -u scraper/us_stocks/nyse_recovery.py private-app staged "$RUNNER_TEMP/nyse" final 2>&1 | tee "$RUNNER_TEMP/nyse-final.log" | grep --line-buffered -E '^NYSE_FINAL_(PENDING=[0-9]+|BATCH=[0-9]+|CHECKPOINT [0-9]+/[0-9]+ \{.*\}|SYY_ERROR=[A-Za-z_]+:[A-Za-z_]+)$'
+      - name: Reprocess all screening rounds and ranking and audit persisted data
+        run: |
+          set -euo pipefail
+          if node scraper/us_stocks/nyse_recovery.mjs audit private-app staged/us-data/v1 baseline/us-data/v1 prior-app > "$RUNNER_TEMP/nyse-audit.log" 2>&1; then
+            grep -E '^(\{"checkpoint":|NYSE_AUDIT_GATE=[a-z_]+$)' "$RUNNER_TEMP/nyse-audit.log"
+          else
+            grep -E '^(\{"checkpoint":|NYSE_AUDIT_GATE=[a-z_]+$)' "$RUNNER_TEMP/nyse-audit.log" || true
+            echo "::error::Consolidated NYSE coverage gate failed; staged checkpoints are retained."
+            exit 1
+          fi
+      - name: Remove private files from runner
+        if: always()
+        run: rm -rf private-app prior-app baseline staged scraper "$RUNNER_TEMP/nyse" "$RUNNER_TEMP/nyse-recovery.log" "$RUNNER_TEMP/nyse-market.log" "$RUNNER_TEMP/nyse-audit.log" "$RUNNER_TEMP/nyse-final.log"
+  sample:
+    needs: regression
+    if: github.ref == 'refs/heads/fix/nyse-final-coverage-ranking'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: us-private-collection
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          path: scraper
+      - uses: actions/checkout@v4
+        with:
+          repository: IgnitedMinds-Team/stockanalysis
+          ref: 7b85fd02269c339b9721e6295a46c248abed62ec
+          token: ${{ secrets.US_APP_READ_TOKEN }}
+          persist-credentials: false
+          path: private-app
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: pip install requests
+      - name: Verify the public market source without storing prices
+        working-directory: scraper
+        run: |
+          PYTHONPATH=us_stocks python - <<'PY'
+          import requests
+          from market import query, quote, day, collect_splits
+          from datetime import date, timedelta
+          with requests.Session() as s:
+              for symbol,exchange in [('AAPL','NASDAQ'),('GWW','NYSE')]:
+                  rows=query(s,"SELECT s.act_symbol,s.security_name,s.listing_exchange,s.is_etf,s.is_test_issue,s.last_seen,o.date,o.close,o.volume FROM symbol s JOIN ohlcv o ON s.act_symbol=o.act_symbol WHERE s.act_symbol='"+symbol+"' ORDER BY o.date DESC LIMIT 1")
+                  assert len(rows)==1
+                  q=quote(rows[0],day(rows[0]['date']))
+                  assert q and q['exchange']==exchange and q['close']>0
+                  print('VERIFIED_EOD',symbol,q['as_of'])
+              end=day(rows[0]['date'])
+              splits=collect_splits(s,end-timedelta(days=2300),end)
+              assert splits,'No split events in recovered range'
+              print('VERIFIED_SPLIT_SYMBOLS',len(splits))
+          PY
+      - name: Fetch public SEC sample without writing the database
+        env:
+          SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
+        run: |
+          PYTHONPATH=scraper/us_stocks python - <<'PY'
+          import json,os
+          from edgar import Edgar
+          edgar=Edgar(os.environ['SEC_USER_AGENT'])
+          rows=[]
+          for ticker,exchange in [('AAPL','NASDAQ'),('GWW','NYSE'),('GKOS','NYSE'),('JPM','NYSE'),('PGR','NYSE'),('BRK.B','NYSE'),('O','NYSE'),('EXR','NYSE'),('BDJ','NYSE'),('ASML','NASDAQ'),('TM','NYSE')]:
+              rows.append(edgar.collect({'ticker':ticker,'exchange':exchange}))
+          with open('sample-evidence.json','w') as f: json.dump(rows,f)
+          PY
+      - name: Validate end-to-end normalization and coverage on public sample
+        run: |
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          import assert from 'node:assert/strict';
+          import {normalizeSEC} from './private-app/us-stocks/normalize.js';
+          const rows=JSON.parse(fs.readFileSync('sample-evidence.json','utf8'));
+          let verified=0;
+          for(const e of rows){
+            if(e.status!=='ok')continue;
+            verified++;
+            const n=normalizeSEC(e);
+            const native=Object.values(n.native_financials||{}).filter(x=>x.latest?.revenue!=null);
+            const v=native.length===1&&(!n.latest?.revenue||native[0].latest.period>n.latest.period)?native[0]:n;
+            const l=v.latest||{};
+            const derived=v.quarterly.flatMap(q=>Object.entries(q.sources||{}).filter(([,s])=>s.derivation==='ytd_difference'));
+            for(const [k,s] of derived){assert.ok(!['eps','basic_eps','diluted_shares'].includes(k));assert.equal(s.inputs.length,2);}
+            assert.equal(v.cmp,null);assert.equal(v.market_cap,null);
+            if(e.ticker==='JPM')assert.equal(v.issuer_type,'bank');
+            if(e.ticker==='O')assert.equal(v.issuer_type,'reit');
+            if(e.ticker==='PGR')assert.equal(v.issuer_type,'insurance');
+            console.log(JSON.stringify({ticker:e.ticker,sector:v.issuer_type,currency:v.currency,annual:v.history.length,quarterly:v.quarterly.length,ytd_fields:derived.length,available:['revenue','opm','roce','operating_return_on_capital','debt_to_equity','roa','net_interest_income','net_loan_to_deposit_ratio','loan_loss_allowance_ratio','insurance_claims_ratio','real_estate_assets'].filter(k=>Number.isFinite(l[k]))}));
+          }
+          assert.ok(verified>=8,'Too few verified SEC sample issuers');
+          JS
+      - name: Cleanup private files
+        if: always()
+        run: rm -rf private-app scraper sample-evidence.json
+

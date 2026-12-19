@@ -4,8 +4,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from edgar import Edgar
 from precision import collect_precision
+from sec_research import collect as collect_research
 
-BRANCH="us-stock-data-nyse-recovery-20261219"
+BRANCH="us-stock-data-nyse-final-recovery-20261219"
 REMOTE="https://github.com/IgnitedMinds-Team/stockanalysis"
 CHECKPOINT="us-data/v1/checkpoints/nyse-valuation-v1.json"
 STAGE_PATHS=["us-data/v1/records/NYSE","us-data/v1/index/NYSE",CHECKPOINT]
@@ -59,6 +60,48 @@ def main():
             publish(repo,STAGE_PATHS,"Stage NYSE targeted metric precision")
             print("NYSE_PRECISION_CHECKPOINT "+str(min(offset+100,len(rows)))+"/"+str(len(rows))+" "+json.dumps(counts),flush=True)
         return
+    if mode=="final":
+        pending=temp/"final-pending.json";batch=temp/"final-batch.json"
+        node("plan-final",pending)
+        rows=json.loads(pending.read_text())
+        if not rows:return
+        edgar=Edgar(os.environ["SEC_USER_AGENT"])
+        for offset in range(0,len(rows),50):
+            results=[];counts={}
+            for row in rows[offset:offset+50]:
+                result={"ticker":row["ticker"],"collected_at":datetime.now(timezone.utc).isoformat(),"status":"ok"}
+                cik=row.get("cik")
+                single=row.get("single_security",False)
+                if row["financial"]:
+                    try:
+                        e=edgar.collect(row)
+                        result["evidence"]=e
+                        if e["status"]=="ok":
+                            cik=e["cik"]
+                            single=e["issuer_market_evidence"]["single_listed_security"]
+                            currency=row.get("currency") or "USD"
+                            periods=set(row.get("periods") or [])|set(e["annual"] if currency=="USD" else e.get("native_financial_evidence",{}).get(currency,{}).get("annual",{}))
+                            if periods:
+                                result["precision"]=collect_precision(edgar.last_facts,cik,currency,sorted(periods)[-6:])
+                        else:result["status"]=e["status"]
+                    except Exception as exc:
+                        result.update(status="error",error_type=type(exc).__name__,error_stage=getattr(edgar,"stage","unknown"))
+                        if row["ticker"]=="SYY":
+                            print("NYSE_FINAL_SYY_ERROR="+result["error_stage"]+":"+result["error_type"],flush=True)
+                if row["research"] and cik and result["status"]!="identity_unverified":
+                    try:
+                        result["research"]=collect_research(edgar,cik,row["ticker"],"NYSE",single)
+                        if result["research"]["status"]=="partial" and result["status"]=="ok":result["status"]="partial"
+                    except Exception as exc:
+                        result["research_error"]=type(exc).__name__
+                        if result["status"]=="ok":result["status"]="partial"
+                counts[result["status"]]=counts.get(result["status"],0)+1
+                results.append(result)
+            batch.write_text(json.dumps(results,allow_nan=False))
+            node("apply-final",batch)
+            publish(repo,STAGE_PATHS,"Stage NYSE final targeted financial and SEC research evidence")
+            print("NYSE_FINAL_CHECKPOINT "+str(min(offset+50,len(rows)))+"/"+str(len(rows))+" "+json.dumps(counts),flush=True)
+        return
     if mode!="sec":raise ValueError("Unknown staging mode")
     pending=temp/"pending.json";batch=temp/"batch.json"
     node("plan",pending)
@@ -80,3 +123,4 @@ def main():
         publish(repo,STAGE_PATHS,"Stage NYSE recovery checkpoint")
         print("NYSE_CHECKPOINT "+str(min(offset+100,len(rows)))+"/"+str(len(rows))+" "+json.dumps(counts),flush=True)
 if __name__=="__main__":main()
+

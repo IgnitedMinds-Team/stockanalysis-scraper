@@ -45,5 +45,17 @@ test('private NYSE batch staging is resumable and checks exact identity',()=>{
   assert.equal(updated.records.find(r=>r.identity.ticker===ticker).secEvidence.metric_precision.version,1);
   write(batch,[{ticker,status:'ok',collected_at,precision:{version:1,cik:999,currency:'USD',annual:{}}}]);assert.notEqual(run('apply-precision',batch).status,0);
   write(batch,[{ticker:initial[2],collected_at,evidence:e}]);assert.notEqual(run('apply',batch).status,0);
+  const research={version:1,cik:1,ticker,exchange:'NYSE',status:'ok',collected_at,ownership:{},excerpts:{},filings:[]};
+  write(batch,[{ticker,collected_at,status:'ok',research}]);assert.equal(run('apply-final',batch).status,0);
+  const completed=JSON.parse(fs.readFileSync(rec(ticker)));
+  assert.deepEqual(completed.secEvidence.sec_research,research);
+  assert.equal(completed.secEvidence.metric_precision.cik,1);
+  write(batch,[{ticker,collected_at,status:'ok',research:{...research,cik:999}}]);assert.notEqual(run('apply-final',batch).status,0);
+  write(batch,[{ticker,collected_at,status:'error',error_type:'ValueError',error_stage:'identity_validation'}]);assert.equal(run('apply-final',batch).status,0);
+  assert.deepEqual(JSON.parse(fs.readFileSync(rec(ticker))),completed);
+  const checkpoint=JSON.parse(fs.readFileSync(path.join(root,'checkpoints/nyse-valuation-v1.json')));
+  assert.equal(checkpoint.records[ticker].final.error_stage,'identity_validation');
+
  }finally{fs.rmSync(tmp,{recursive:true,force:true});}
 });
+

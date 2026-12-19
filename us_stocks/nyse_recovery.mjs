@@ -36,6 +36,62 @@ if(operation==='plan'){
  const fresh=t=>{const c=ck.records[t];return c&&['ok','identity_unverified'].includes(c.status)&&Date.now()-Date.parse(c.collected_at)<14*86400000&&fs.existsSync(recordPath(t));};
  const pending=ny.filter(r=>!fresh(r.identity.ticker)).map(r=>({ticker:r.identity.ticker,exchange:'NYSE',cross_exchange_conflict:aliases.has(r.identity.ticker.replaceAll('-','.'))}));
  fs.writeFileSync(arg,JSON.stringify(pending));console.log('NYSE_PENDING='+pending.length);
+}else if(operation==='plan-final'){
+ const m=decodeShard(read(path.join(root,'market/quotes.json')));
+ const aliases=new Set(rows.filter(r=>r.identity.exchange==='NASDAQ').map(r=>r.identity.ticker.replaceAll('-','.')));
+ const evaluated=buildRows(ny,Date.now(),m);
+ const pending=evaluated.flatMap(r=>{
+  const original=nyByTicker.get(r.ticker),e=original?.secEvidence,previous=ck.records[r.ticker],f=previous?.final;
+  if(f&&['ok','identity_unverified'].includes(f.status)&&Date.now()-Date.parse(f.collected_at)<14*86400000)return [];
+  const verified=Number.isInteger(e?.cik)&&r.identityVerified&&validSECIdentity(original.identity,{...e,filings:[]});
+  const financial=!verified||previous?.status==='error'||r.issuer_type!=='fund'&&(!r.sic||!r.latest||['revenue','net_profit','eps'].some(k=>!Number.isFinite(r.latest[k]))||r.issuer_type==='other'&&(!Number.isFinite(r.latest.debt_to_equity)||!Number.isFinite(r.latest.roce))||!Number.isFinite(r.market_cap)||!Number.isFinite(r.pe)&&r.pe_recovery_reason!=='nonpositive_reported_diluted_eps');
+  const research=verified&&r.issuer_type!=='fund'&&!!r.screen.rounds[2]&&(!e.sec_research||e.sec_research.status==='partial'||Date.now()-Date.parse(e.sec_research.collected_at)>90*86400000);
+  if(!financial&&!research)return [];
+  return [{ticker:r.ticker,exchange:'NYSE',cross_exchange_conflict:aliases.has(r.ticker.replaceAll('-','.')),financial,research,currency:r.currency,periods:r.history?.slice(-6).map(x=>x.period),cik:verified?e.cik:null,single_security:e?.issuer_market_evidence?.single_listed_security===true}];
+ });
+ fs.writeFileSync(arg,JSON.stringify(pending));console.log('NYSE_FINAL_PENDING='+pending.length);
+}else if(operation==='apply-final'){
+ const batch=read(arg);assert(Array.isArray(batch)&&batch.length>0&&batch.length<=50);assert.equal(new Set(batch.map(x=>x.ticker)).size,batch.length);
+ const dirty=new Set();
+ const fill=(older={},newer={})=>{const out=structuredClone(older);for(const [period,values] of Object.entries(newer||{})){out[period]??={};for(const [label,value] of Object.entries(values||{}))if(out[period][label]==null)out[period][label]=value;}return Object.fromEntries(Object.entries(out).sort(([a],[b])=>a.localeCompare(b)));};
+ for(const x of batch){
+  const indexed=nyByTicker.get(x.ticker);assert(indexed&&ck.records[x.ticker]);
+  assert(['ok','partial','error','identity_unverified'].includes(x.status)&&Number.isFinite(Date.parse(x.collected_at))&&Date.parse(x.collected_at)<=Date.now()+300000);
+  const file=recordPath(x.ticker),old=read(file);assert.equal(key(old),key(indexed));
+  let next=structuredClone(old),e=x.evidence;
+  if(e?.status==='ok'){
+   assert(validSECIdentity(old.identity,e),'Final SEC identity mismatch');
+   const prior=old.secEvidence;
+   if(prior?.status==='ok'&&prior.cik===e.cik){
+    // Retain already verified facts and prior precision; only supplement gaps.
+    e={...prior,...e,annual:fill(prior.annual,e.annual),quarterly:fill(prior.quarterly,e.quarterly),metric_precision:prior.metric_precision,sec_research:prior.sec_research,
+     native_financial_evidence:{...prior.native_financial_evidence,...Object.fromEntries(Object.entries(e.native_financial_evidence||{}).map(([c,v])=>[c,{...v,annual:fill(prior.native_financial_evidence?.[c]?.annual,v.annual),quarterly:fill(prior.native_financial_evidence?.[c]?.quarterly,v.quarterly)}]))},
+     issuer_market_evidence:{...prior.issuer_market_evidence,...e.issuer_market_evidence}};
+   }else if(old.identityVerified&&prior?.cik&&prior.cik!==e.cik){throw Error('Verified issuer CIK changed; requires review');}
+   next=mergeRecord(old,{identity:old.identity,result:{provider:'SEC EDGAR',status:'ok',collected_at:x.collected_at,sec_evidence:e}});
+   if(x.precision){
+    assert(x.precision.cik===next.secEvidence.cik&&x.precision.version===1&&/^[A-Z]{3}$/.test(x.precision.currency));
+    const previous=next.secEvidence.metric_precision;
+    if(!previous||previous.currency===x.precision.currency)next.secEvidence.metric_precision={...previous,...x.precision,annual:Object.fromEntries([...new Set([...Object.keys(previous?.annual||{}),...Object.keys(x.precision.annual||{})])].map(p=>[p,{...x.precision.annual?.[p],...previous?.annual?.[p]}])),common_ttm:x.precision.common_ttm||previous?.common_ttm||null,collected_at:x.collected_at};
+   }
+   ck.records[x.ticker].status='ok';
+  }
+  if(x.research){
+   assert(next.identityVerified&&validSECIdentity(next.identity,next.secEvidence)&&x.research.cik===next.secEvidence.cik&&x.research.ticker===x.ticker&&x.research.exchange==='NYSE','Final research identity mismatch');
+   const previous=next.secEvidence.sec_research;
+   if(!previous||Date.parse(x.research.collected_at)>=Date.parse(previous.collected_at)){
+    const r=x.research;
+    next.secEvidence.sec_research=r.status==='partial'&&previous?{...r,ownership:{...previous.ownership,...r.ownership},excerpts:{...previous.excerpts,...r.excerpts}}:r;
+   }
+  }
+  if(JSON.stringify(next)!==JSON.stringify(old)){
+   const p='NYSE/'+shardFor('NYSE',x.ticker),shard=parts.get(p),i=shard.records.findIndex(r=>r.identity.ticker===x.ticker);
+   assert(i>=0);shard.records[i]=compactRecord(next);dirty.add(p);put(file,JSON.stringify(next));
+  }
+  ck.records[x.ticker].final={status:x.status,collected_at:x.collected_at,...(x.error_type?{error_type:x.error_type,error_stage:x.error_stage}:{}),...(x.research_error?{research_error:x.research_error}:{}),...(e?.identity_reason?{identity_reason:e.identity_reason}:{})};
+ }
+ for(const p of dirty)put(path.join(root,'index',p+'.json'),encodeShard(parts.get(p)));
+ put(ckPath,JSON.stringify(ck));console.log('NYSE_FINAL_BATCH='+batch.length);
 }else if(operation==='plan-precision'){
  const m=decodeShard(read(path.join(root,'market/quotes.json')));
  const candidates=buildRows(ny,Date.now(),m).filter(r=>{
@@ -114,24 +170,25 @@ if(operation==='plan'){
  assert(fresh.split_checked&&fresh.split_coverage_start,'Split evidence incomplete');
  assert.deepEqual(rows.map(key).sort(),baseline.map(key).sort(),'Universe changed');
  assert.deepEqual(rows.filter(r=>r.identity.exchange==='NASDAQ'),baseline.filter(r=>r.identity.exchange==='NASDAQ'),'NASDAQ index mutated');
- const metrics=['revenue','net_profit','eps','opm','roe','roce','debt_to_equity','cmp','market_cap','pe','industry_pe','peg'];
+ const metrics=['revenue','net_profit','eps','opm','roe','roce','debt_to_equity','cmp','market_cap','pe','industry_pe','peg','institutional_holding','insider_holding'];
  const count=(set,field)=>set.filter(r=>Number.isFinite(r.latest?.[field]??r[field])).length;
- const summarize=(records,snapshot)=>{
-  const result=buildRows(records,Date.now(),snapshot).filter(r=>r.exchange==='NYSE'),decisions={},reasons={},rounds={},issues={},valuation_bases={},review_blockers={};
+ const priorBuild=extra?(await import(pathToFileURL(path.resolve(extra,'api/us-stocks.js')))).buildRows:buildRows;
+ const summarize=(records,snapshot,builder=buildRows)=>{
+  const result=builder(records,Date.now(),snapshot).filter(r=>r.exchange==='NYSE'),decisions={},reasons={},rounds={},issues={},valuation_bases={},review_blockers={};
   assert.equal(result.length,1949);
   const inc=(obj,k)=>obj[k]=(obj[k]||0)+1;
   for(const r of result){
    inc(decisions,r.screen.overall);inc(reasons,r.market_recovery_reason||'complete');if(Number.isFinite(r.pe))inc(valuation_bases,r.pe_basis_code||'legacy');
-   for(const k of ['cap_recovery_reason','pe_recovery_reason','peg_recovery_reason'])if(r[k])inc(reasons,k+':'+r[k]);
+   for(const k of ['cap_recovery_reason','pe_recovery_reason','peg_recovery_reason','industry_pe_recovery_reason','security_recovery_reason'])if(r[k])inc(reasons,k+':'+r[k]);
    for(const [i,v] of r.screen.rounds.entries())if(v){inc(rounds,'round_'+(i+1));for(const c of v.checks)if(c.kind==='unknown')inc(issues,c.id);}
    if(r.rank!=null)assert(r.screen.rankEligible);if(r.screen.reviewEligible)for(const round of r.screen.rounds)for(const c of round?.checks||[])if(c.kind==='unknown')inc(review_blockers,c.id);
   }
   const eligible=records.filter(r=>r.identity.exchange==='NYSE'&&r.identityVerified&&r.lastIdentityStatus==='ok'&&validSECIdentity(r.identity,{...r.secEvidence,filings:[]}));
   return {total:result.length,coverage:Object.fromEntries(metrics.map(k=>[k,count(result,k)])),identity_verified:result.filter(r=>r.identityVerified).length,sic:eligible.filter(r=>/^\d{4}$/.test(String(r.secEvidence.issuer_sic||r.secEvidence.sic||''))).length,reported_shares:eligible.filter(r=>Number.isFinite(r.secEvidence.issuer_market_evidence?.shares_outstanding?.value)).length,decisions,rounds,valuation_bases,review_blockers,ranked:result.filter(r=>r.rank!=null).length,unranked_review:result.filter(r=>r.screen.reviewEligible).length,reasons,unknown_checks:issues};
  };
- const before=summarize(baseline,previous),after=summarize(rows,fresh),statuses={},precisionStatuses={};
- for(const c of Object.values(ck.records)){statuses[c.status]=(statuses[c.status]||0)+1;if(c.precision)precisionStatuses[c.precision.status]=(precisionStatuses[c.precision.status]||0)+1;}
- console.log(JSON.stringify({checkpoint:statuses,precision_checkpoint:precisionStatuses,market_session:fresh.as_of,split_coverage_start:fresh.split_coverage_start,before,after}));
+ const before=summarize(baseline,previous,priorBuild),after=summarize(rows,fresh),statuses={},precisionStatuses={},finalStatuses={};
+ for(const c of Object.values(ck.records)){statuses[c.status]=(statuses[c.status]||0)+1;if(c.precision)precisionStatuses[c.precision.status]=(precisionStatuses[c.precision.status]||0)+1;if(c.final)finalStatuses[c.final.status]=(finalStatuses[c.final.status]||0)+1;}
+ console.log(JSON.stringify({checkpoint:statuses,precision_checkpoint:precisionStatuses,final_checkpoint:finalStatuses,market_session:fresh.as_of,split_coverage_start:fresh.split_coverage_start,before,after}));
  assert.equal(Object.keys(ck.records).length,1949,'Not all NYSE records attempted');
  // Re-read each staged full record and compare the compact index, not just output counts.
  try{
@@ -141,5 +198,12 @@ if(operation==='plan'){
  for(const k of ['cmp','market_cap','pe','industry_pe','peg'])if(!(after.coverage[k]>0)){console.error('NYSE_AUDIT_GATE=missing_'+k);throw Error('Missing valuation coverage');}
  if(after.coverage.debt_to_equity<before.coverage.debt_to_equity||after.coverage.roce<before.coverage.roce){console.error('NYSE_AUDIT_GATE=financial_precision_regression');throw Error('Financial coverage regressed');}
  if(after.coverage.pe<=38||after.coverage.peg<13){console.error('NYSE_AUDIT_GATE=valuation_recovery_not_improved');throw Error('Valuation recovery did not improve');}
+ const lost={},recovered={},beforeRows=priorBuild(baseline,Date.now(),previous).filter(r=>r.exchange==='NYSE'),afterRows=buildRows(rows,Date.now(),fresh).filter(r=>r.exchange==='NYSE'),prior=new Map(beforeRows.map(r=>[r.ticker,r]));
+ for(const r of afterRows){const p=prior.get(r.ticker);for(const k of metrics){const a=p.latest?.[k]??p[k],b=r.latest?.[k]??r[k];if(Number.isFinite(a)&&!Number.isFinite(b)){const reason=r[k+'_recovery_reason']||r.market_recovery_reason||'financial_evidence_changed';lost[k]??={};lost[k][reason]=(lost[k][reason]||0)+1;}if(!Number.isFinite(a)&&Number.isFinite(b))recovered[k]=(recovered[k]||0)+1;}}
+ console.log(JSON.stringify({checkpoint:'coverage_changes',lost,recovered,round3_sources:afterRows.filter(r=>r.sec_research_status).length,sysco:ck.records.SYY?.final||ck.records.SYY}));
+ // Do not conceal data loss. Fail the release gate on unexplained coverage
+ // regression; the isolated checkpoints remain recoverable.
+ for(const k of ['industry_pe','peg'])if(after.coverage[k]<before.coverage[k]){console.error('NYSE_AUDIT_GATE=valuation_coverage_regressed');throw Error('Industry PE or PEG coverage regressed');}
  assert(after.sic>0&&after.reported_shares>0,'Missing issuer evidence');
 }else throw Error('Unknown operation');
+

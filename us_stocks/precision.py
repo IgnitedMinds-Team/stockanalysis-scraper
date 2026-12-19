@@ -12,6 +12,8 @@ DEBT_PATTERNS=(
  ("LongTermDebtAndCapitalLeaseObligations","ShortTermBorrowings"),
  ("LongTermDebtAndCapitalLeaseObligationsCurrent","LongTermDebtAndCapitalLeaseObligationsNoncurrent","ShortTermBorrowings"),
  ("CurrentBorrowings","NoncurrentBorrowings"),
+ ("LongTermDebtAndFinanceLeaseObligations","ShortTermBorrowings"),
+ ("LongTermDebtAndFinanceLeaseObligationsCurrent","LongTermDebtAndFinanceLeaseObligationsNoncurrent","ShortTermBorrowings"),
 )
 EQ=("StockholdersEquity","EquityAttributableToOwnersOfParent")
 PRETAX=("IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest","ProfitLossBeforeTax")
@@ -104,5 +106,8 @@ def common_ttm(taxonomy):
 def collect_precision(body,cik,currency,periods):
     if int(body.get("cik",-1))!=int(cik):raise ValueError("companyfacts identity mismatch")
     facts=body.get("facts",{})
-    taxonomy=facts.get("us-gaap") or facts.get("ifrs-full") or {}
-    return {"version":1,"cik":int(cik),"currency":currency,"annual":annual_proofs(taxonomy,currency,periods),"common_ttm":common_ttm(facts.get("us-gaap",{}))}
+    # Choose the taxonomy supplying period/currency proofs, do not mix components.
+    candidates=[annual_proofs(facts.get(k,{}),currency,periods) for k in ("us-gaap","ifrs-full")]
+    annual=max(candidates,key=lambda a:sum(len(v) for v in a.values()))
+    return {"version":1,"cik":int(cik),"currency":currency,"annual":annual,"common_ttm":common_ttm(facts.get("us-gaap",{}))}
+

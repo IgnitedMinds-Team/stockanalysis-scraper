@@ -28,6 +28,28 @@ class Edgar:
             return response.json()
         raise RuntimeError("SEC temporarily unavailable")
 
+    def get_document(self,url):
+        if not re.fullmatch(r"https://www\.sec\.gov/Archives/edgar/data/\d+/\d{18}/[A-Za-z0-9_.-]+",url):
+            raise ValueError("invalid_filing_url")
+        for attempt in range(3):
+            time.sleep(0.3)
+            try:
+                with self.session.get(url,timeout=45,stream=True,headers={"Accept":"text/html, application/xhtml+xml"},allow_redirects=False) as response:
+                    if response.status_code in (429,500,502,503,504):
+                        time.sleep(5*2**attempt);continue
+                    response.raise_for_status()
+                    if response.status_code!=200:raise ValueError("unexpected_filing_status")
+                    chunks=[];size=0
+                    for chunk in response.iter_content(65536):
+                        size+=len(chunk)
+                        if size>12_000_000:raise ValueError("filing_size_limit")
+                        chunks.append(chunk)
+                    return b"".join(chunks).decode("utf-8",errors="replace")
+            except (requests.Timeout,requests.ConnectionError):
+                if attempt==2:raise
+                time.sleep(5*2**attempt)
+        raise RuntimeError("SEC filing temporarily unavailable")
+
     @staticmethod
     def ticker_key(value):
         return str(value or "").strip().upper().replace("-",".")
@@ -77,13 +99,16 @@ class Edgar:
         return cik
 
     def collect(self,row):
+        self.stage="identity_index"
         cik=self.cik(row)
         if cik is None:
             return {"status":"identity_unverified","identity_reason":self.identity_reason}
         root="https://data.sec.gov"
         facts_url=f"{root}/api/xbrl/companyfacts/CIK{cik:010d}.json"
         sub_url=f"{root}/submissions/CIK{cik:010d}.json"
+        self.stage="submissions"
         sub=self.get(sub_url)
+        self.stage="companyfacts"
         try:
             facts=self.get(facts_url)
         except requests.HTTPError as exc:
@@ -92,6 +117,7 @@ class Edgar:
             # A listed issuer may have submissions but no structured companyfacts.
             # Retain verified identity and filings; do not fabricate financial facts.
             facts={"cik":cik,"facts":{}}
+        self.stage="identity_validation"
         if int(sub.get("cik",-1))!=cik:
             raise ValueError("SEC submissions identity mismatch")
         if int(facts.get("cik",-1))!=cik:
@@ -99,8 +125,11 @@ class Edgar:
             return {"status":"identity_unverified","identity_reason":"companyfacts_identity_mismatch"}
         if not any(self.ticker_key(t)==self.ticker_key(row["ticker"]) and self.exchange_key(e)==self.exchange_key(row["exchange"]) for t,e in zip(sub.get("tickers",[]),sub.get("exchanges",[]))):
             raise ValueError("SEC ticker mismatch")
+        self.stage="financial_extraction"
+        self.last_facts=facts
+        annual,quarterly=financial_periods(facts)
         return {"status":"ok","cik":cik,"ticker":row["ticker"],"exchange":row["exchange"],"source":facts_url,"submissions_source":sub_url,
-                "annual":annual_facts(facts),"quarterly":quarterly_facts(facts),"native_financial_evidence":native_financial_evidence(facts),"issuer_market_evidence":{**issuer_market_evidence(facts),"single_listed_security":len(set(sub.get("tickers",[])))==1 and len(sub.get("tickers",[]))==1},"issuer_is_fund":any(form in ("N-CSR","N-CSRS","N-CEN","N-2","N-2/A") for form in sub.get("filings",{}).get("recent",{}).get("form",[])),"issuer_sic":str(sub.get("sic") or "").zfill(4) if str(sub.get("sic") or "").isdigit() and 0<int(sub["sic"])<=9999 else None,"issuer_sic_description":sub.get("sicDescription"),"filings":recent_filings(sub,cik)}
+                "annual":annual,"quarterly":quarterly,"native_financial_evidence":native_financial_evidence(facts),"issuer_market_evidence":{**issuer_market_evidence(facts),"single_listed_security":len(set(sub.get("tickers",[])))==1 and len(sub.get("tickers",[]))==1},"issuer_is_fund":any(form in ("N-CSR","N-CSRS","N-CEN","N-2","N-2/A") for form in sub.get("filings",{}).get("recent",{}).get("form",[])),"issuer_sic":str(sub.get("sic") or "").zfill(4) if str(sub.get("sic") or "").isdigit() and 0<int(sub["sic"])<=9999 else None,"issuer_sic_description":sub.get("sicDescription"),"filings":recent_filings(sub,cik)}
 
 # Only consolidated, standard US-GAAP facts in matching units.
 TAGS={
@@ -128,9 +157,9 @@ TAGS={
  "Current Debt":("USD",("DebtCurrent",)),
  "Long Term Debt Current":("USD",("LongTermDebtCurrent",)),
  "Long Term Debt Noncurrent":("USD",("LongTermDebtNoncurrent",)),
- "Long Term Debt And Finance Leases":("USD",("LongTermDebtAndCapitalLeaseObligations",)),
- "Long Term Debt And Finance Leases Current":("USD",("LongTermDebtAndCapitalLeaseObligationsCurrent",)),
- "Long Term Debt And Finance Leases Noncurrent":("USD",("LongTermDebtAndCapitalLeaseObligationsNoncurrent",)),
+ "Long Term Debt And Finance Leases":("USD",("LongTermDebtAndFinanceLeaseObligations","LongTermDebtAndCapitalLeaseObligations")),
+ "Long Term Debt And Finance Leases Current":("USD",("LongTermDebtAndFinanceLeaseObligationsCurrent","LongTermDebtAndCapitalLeaseObligationsCurrent")),
+ "Long Term Debt And Finance Leases Noncurrent":("USD",("LongTermDebtAndFinanceLeaseObligationsNoncurrent","LongTermDebtAndCapitalLeaseObligationsNoncurrent")),
  "Short Term Borrowings":("USD",("ShortTermBorrowings",)),
  "Net Loans":("USD",("LoansAndLeasesReceivableNetReportedAmount",)),
  "Gross Loans":("USD",("LoansAndLeasesReceivableBeforeFeesGross",)),
@@ -308,11 +337,22 @@ def issuer_market_evidence(body):
         out["shares_outstanding"]=out["balance_sheet_shares"]
     return out
 
+def financial_periods(body):
+    """Select one coherent taxonomy by most recent complete annual core; no mixing."""
+    tax=body.get("facts",{})
+    candidates=[]
+    for name in ("us-gaap","ifrs-full"):
+        if not tax.get(name):continue
+        a=period_facts(body,taxonomy_name=name)
+        core=[p for p,r in a.items() if "Total Revenue" in r and "Net Income" in r]
+        candidates.append((max(core,default=""),len(core),len(a),name,a))
+    if not candidates:return {},{}
+    _,_,_,name,a=max(candidates,key=lambda x:x[:3])
+    return a,period_facts(body,quarterly=True,taxonomy_name=name)
 def annual_facts(body):
-    return period_facts(body)
-
+    return financial_periods(body)[0]
 def quarterly_facts(body):
-    return period_facts(body,quarterly=True)
+    return financial_periods(body)[1]
 
 def recent_filings(sub,cik):
     recent=sub.get("filings",{}).get("recent",{})
@@ -328,7 +368,7 @@ def native_financial_evidence(body):
     tax=body.get("facts",{})
     currencies=set()
     taxonomies=[tax.get(k,{}) for k in ("us-gaap","ifrs-full")]
-    for tag in ("Revenues","SalesRevenueNet","RevenueFromContractWithCustomerExcludingAssessedTax","Revenue"):
+    for tag in ("Revenues","SalesRevenueNet","RevenueFromContractWithCustomerExcludingAssessedTax","RevenueFromContractWithCustomerIncludingAssessedTax","Revenue"):
         for taxonomy in taxonomies:
             currencies.update(u for u in taxonomy.get(tag,{}).get("units",{}) if re.fullmatch(r"[A-Z]{3}",u) and u!="USD")
     out={}
@@ -344,4 +384,5 @@ def native_financial_evidence(body):
             _,name,a,q=max(candidates,key=lambda x:x[0])
             out[c]={"annual":a,"quarterly":q,"taxonomy":name}
     return out
+
 
