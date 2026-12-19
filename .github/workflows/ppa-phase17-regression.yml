@@ -11,7 +11,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: IgnitedMinds-Team/stockanalysis
-          ref: 8d2958520db25f2020efa7cd063e180ca32e9325
+          ref: 186ce0599bd15603d8c7ac818f0c499d383a397d
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
@@ -46,7 +46,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: IgnitedMinds-Team/stockanalysis
-          ref: 8d2958520db25f2020efa7cd063e180ca32e9325
+          ref: 186ce0599bd15603d8c7ac818f0c499d383a397d
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
@@ -106,7 +106,7 @@ jobs:
               try: d=json.loads(line)
               except ValueError: continue
               if d.get("scope")=="47 security identities; synthetic quantities/costs":
-                  print(json.dumps({k:d[k] for k in ("scope","total","valid","expectedRestructuringDeferrals","unresolved","contradictions","validatedValuations")}))
+                  print(json.dumps({k:d[k] for k in ("scope","total","valid","expectedRestructuringDeferrals","unresolved","contradictions","validatedValuations","unresolvedReasons","unresolvedSlots")}))
           PY
           if [[ "$rc" != "0" ]]; then echo "Coverage or invariant gate failed; private details suppressed"; fi
           exit "$rc"
