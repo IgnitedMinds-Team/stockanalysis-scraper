@@ -47,12 +47,17 @@ def collect_quotes(session, today=None, page_size=200):
     if not 1<=(today-session_date).days<=7:raise ValueError("Stale EOD session")
     quotes={}; cursor=""
     # Date+symbol primary key, keyset paging. Query all public listed rows, never transmit portfolio data.
-    for _ in range(120):
+    for _ in range(600):
         sql=("SELECT s.act_symbol,s.security_name,s.listing_exchange,s.is_etf,s.is_test_issue,s.last_seen,o.date,o.close,o.volume "
              "FROM ohlcv o JOIN symbol s ON s.act_symbol=o.act_symbol "
              "WHERE o.date='"+session_date.isoformat()+"' AND s.listing_exchange IN ('NYSE','NASDAQ') "
              "AND s.act_symbol > '"+cursor+"' ORDER BY s.act_symbol LIMIT "+str(page_size))
-        rows=query(session,sql)
+        try:
+            rows=query(session,sql)
+        except (ValueError,requests.RequestException):
+            if page_size<=20: raise
+            page_size=max(20,page_size//2)
+            continue
         if not rows:break
         symbols=[r.get("act_symbol") for r in rows]
         if any(not isinstance(x,str) or not CURSOR.fullmatch(x) for x in symbols) or any(x<=cursor for x in symbols) or symbols!=sorted(set(symbols)):
