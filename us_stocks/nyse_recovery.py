@@ -3,6 +3,7 @@ import json, os, subprocess, sys
 from datetime import datetime, timezone
 from pathlib import Path
 from edgar import Edgar
+from precision import collect_precision
 
 BRANCH="us-stock-data-nyse-recovery-20261219"
 REMOTE="https://github.com/IgnitedMinds-Team/stockanalysis"
@@ -36,6 +37,28 @@ def main():
         node("market",temp/"market-snapshot.json")
         publish(repo,["us-data/v1/market/quotes.json"],"Stage verified licensed EOD and split evidence")
         return
+    if mode=="precision":
+        pending=temp/"precision-pending.json";batch=temp/"precision-batch.json"
+        node("plan-precision",pending)
+        rows=json.loads(pending.read_text())
+        if not rows:return
+        edgar=Edgar(os.environ["SEC_USER_AGENT"])
+        for offset in range(0,len(rows),100):
+            results=[];counts={}
+            for row in rows[offset:offset+100]:
+                result={"ticker":row["ticker"],"collected_at":datetime.now(timezone.utc).isoformat()}
+                try:
+                    facts=edgar.get(f"https://data.sec.gov/api/xbrl/companyfacts/CIK{row['cik']:010d}.json")
+                    result.update(status="ok",precision=collect_precision(facts,row["cik"],row["currency"],row["periods"]))
+                except Exception as exc:
+                    result.update(status="error",error_type=type(exc).__name__)
+                counts[result["status"]]=counts.get(result["status"],0)+1
+                results.append(result)
+            batch.write_text(json.dumps(results,allow_nan=False))
+            node("apply-precision",batch)
+            publish(repo,STAGE_PATHS,"Stage NYSE targeted metric precision")
+            print("NYSE_PRECISION_CHECKPOINT "+str(min(offset+100,len(rows)))+"/"+str(len(rows))+" "+json.dumps(counts),flush=True)
+        return
     if mode!="sec":raise ValueError("Unknown staging mode")
     pending=temp/"pending.json";batch=temp/"batch.json"
     node("plan",pending)
@@ -47,9 +70,9 @@ def main():
         for row in rows[offset:offset+100]:
             try:
                 e=edgar.collect(row)
-            except Exception:
-                e={"status":"error"}
-            if e.get("status") not in ("ok","identity_unverified"):e={"status":"error"}
+            except Exception as exc:
+                e={"status":"error","error_type":type(exc).__name__}
+            if e.get("status") not in ("ok","identity_unverified"):e={"status":"error","error_type":e.get("error_type","UnknownError")}
             counts[e["status"]]=counts.get(e["status"],0)+1
             results.append({"ticker":row["ticker"],"collected_at":datetime.now(timezone.utc).isoformat(),"evidence":e})
         batch.write_text(json.dumps(results,allow_nan=False))
