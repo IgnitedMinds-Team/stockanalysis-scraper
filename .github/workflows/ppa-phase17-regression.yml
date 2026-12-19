@@ -1,4 +1,4 @@
-name: PPA Phase 19–21 Consolidated Regression
+name: PPA Phase 22 Consolidated Regression
 on:
   workflow_dispatch:
 permissions:
@@ -11,7 +11,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: IgnitedMinds-Team/stockanalysis
-          ref: 348420615696d6a0974fa68d3cd2765bb1dd517e
+          ref: b69622a7c2be13b0712088aae376284f8012c6fd
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
@@ -46,7 +46,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: IgnitedMinds-Team/stockanalysis
-          ref: 348420615696d6a0974fa68d3cd2765bb1dd517e
+          ref: b69622a7c2be13b0712088aae376284f8012c6fd
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
@@ -93,6 +93,9 @@ jobs:
           target.mkdir(parents=True)
           (target/(os.environ["REQUEST_ID"]+".json")).write_text(json.dumps({"companies":companies}))
           PY
+          if [[ -f private-data/data/ppa-phase22-historical-replay.json ]]; then
+            cp private-data/data/ppa-phase22-historical-replay.json "$tmp/historical-replay.json"
+          fi
           rm -rf private-data
           python scraper/scripts/refresh-portfolio-financials.py "$tmp" >"$tmp/private.log" 2>&1 || { echo "Authenticated retrieval failed"; exit 1; }
           unset SCREENER_PLAYWRIGHT_STATE_B64
@@ -106,7 +109,17 @@ jobs:
               try: d=json.loads(line)
               except ValueError: continue
               if d.get("scope")=="47 security identities; synthetic quantities/costs":
-                  print(json.dumps({k:d[k] for k in ("scope","total","valid","expectedRestructuringDeferrals","documentedDeferrals","fullyVerifiedCoverage","unresolved","contradictions","validatedValuations","unresolvedReasons","unresolvedSlots")}))
+                  print(json.dumps({k:d[k] for k in ("scope","total","valid","expectedRestructuringDeferrals","documentedDeferrals","fullyVerifiedCoverage","unresolved","contradictions","validatedValuations","unresolvedReasons","unresolvedSlots","valuationReasons","valuationConflictSlots","directionalReconciliations","unsafeExecution")}))
           PY
           if [[ "$rc" != "0" ]]; then echo "Unexplained coverage or invariant gate failed; private details suppressed"; fi
+          if [[ -f "$tmp/historical-replay.json" ]]; then
+            if node scripts/run-ppa-phase22-historical-replay.mjs "$tmp/historical-replay.json" >"$tmp/historical.log" 2>&1; then
+              echo "Historical diagnostic replay completed; private data suppressed" | tee -a "$GITHUB_STEP_SUMMARY"
+            else
+              echo "Historical diagnostic replay has evidence gaps; private details suppressed" | tee -a "$GITHUB_STEP_SUMMARY"
+              rc=1
+            fi
+          else
+            echo "Historical replay pending: four private dated reference archives not supplied" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
           exit "$rc"
