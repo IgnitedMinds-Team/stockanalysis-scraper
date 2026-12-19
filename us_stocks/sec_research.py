@@ -3,7 +3,7 @@ import re
 from datetime import date, datetime, timezone, timedelta
 from html.parser import HTMLParser
 
-FORMS={"10-K","10-K/A","20-F","40-F","DEF 14A","8-K","6-K"}
+FORMS={"10-Q","10-K","10-K/A","20-F","40-F","DEF 14A","8-K","6-K"}
 def filings(sub,cik,now=None):
     now=now or date.today()
     recent=sub.get("filings",{}).get("recent",{})
@@ -20,10 +20,11 @@ class Blocks(HTMLParser):
     """Keep row cells and paragraphs separately; discard embedded scripts/styles."""
     def __init__(self):
         super().__init__(convert_charrefs=True)
-        self.rows=[];self.paragraphs=[];self.row=None;self.cell=None;self.para=None;self.skip=0
+        self.rows=[];self.paragraphs=[];self.row=None;self.cell=None;self.para=None;self.skip=0;self.blocks=[]
     def handle_starttag(self,tag,attrs):
         if tag in ("script","style","ix:hidden"):self.skip+=1
         if self.skip:return
+        if tag=="div":self.blocks.append([])
         if tag=="tr": self.row=[]
         if tag in ("td","th") and self.row is not None:self.cell=[]
         if tag=="p":self.para=[]
@@ -35,28 +36,36 @@ class Blocks(HTMLParser):
         if tag=="tr" and self.row is not None:
             if self.row:self.rows.append(self.row)
             self.row=None;self.cell=None
+        if tag=="div" and self.blocks:
+            t=clean(" ".join(self.blocks.pop()))
+            if t and self.row is None:self.paragraphs.append(t)
         if tag=="p" and self.para is not None:
             p=clean(" ".join(self.para))
             if p:self.paragraphs.append(p)
             self.para=None
     def handle_data(self,data):
         if not self.skip:
+            if self.blocks and self.para is None and self.row is None:self.blocks[-1].append(data)
             if self.cell is not None:self.cell.append(data)
             if self.para is not None:self.para.append(data)
 def clean(s):return re.sub(r"\s+"," ",s).strip()
 def parse_document(html,filing,single_security):
     p=Blocks();p.feed(html)
+    p.paragraphs=list(dict.fromkeys(p.paragraphs))
     ownership={};excerpts={}
     # One explicit aggregate row and one exact percentage. Never add disclosed
     # large holders or treat 13F coverage as total institutional ownership.
     labels={
-      "insider_holding":re.compile(r"^(?:all\s+)?(?:directors and (?:executive )?officers|executive officers and directors)(?:\s+as a group|\s*\(as a group\))(?:\s*\([^)]*\))?$",re.I),
-      "institutional_holding":re.compile(r"^(?:total institutional ownership|all institutional investors|institutional investors as a group)$",re.I)}
+      "insider_holding":re.compile(r"^(?:all\s+)?(?:directors and (?:executive )?officers|(?:executive )?officers and directors)(?:\s+as a group|\s*\(as a group\))(?:\s*\([^)]*\))?$",re.I),
+      "institutional_holding":re.compile(r"^(?:total institutional ownership|all institutional investors(?: as a group)?|institutional (?:investors|shareholders|holders) as a group)$",re.I)}
     if filing["form"]=="DEF 14A" and single_security:
         for k,pattern in labels.items():
             found=[]
             for row in p.rows:
-                if not row or not pattern.fullmatch(row[0]):continue
+                row=[v for v in row if v]
+                if not row:continue
+                label=clean(re.sub(r"\s*\((?:\d+|\d+ (?:persons|individuals|people))\)\s*", " ",row[0],flags=re.I))
+                if not pattern.fullmatch(label):continue
                 raw=clean(" ".join(row[1:]))
                 tokens=re.findall(r"(?<![\d.<≥≤~])\b(\d{1,3}(?:\.\d+)?)\s*%",raw)
                 # Refuse <1%, multiple percentage columns and qualified values.
@@ -64,33 +73,55 @@ def parse_document(html,filing,single_security):
                 val=float(tokens[0])
                 if 0<=val<=100:
                     found.append({"value":val,"source":filing["source"],"filed":filing["filed"],"form":filing["form"],"basis":"Issuer-disclosed aggregate beneficial ownership (%)","excerpt":clean(" | ".join(row))[:500]})
-            if len(found)==1:ownership[k]=found[0]
+            # Accept explicit whole-issuer statements only. Never convert
+            # voting power, a holder list or a percentage of float into ownership.
+            subject=(r"(?:all )?institutional (?:investors|shareholders|holders)(?: as a group)?"
+                     if k=="institutional_holding" else r"(?:all )?(?:directors and executive officers|executive officers and directors) as a group")
+            statement=re.compile(r"(?:as of [a-z]+ \d{1,2}, \d{4}, )?"+subject+
+                r" (?:beneficially )?(?:own|owned|hold|held) (\d{1,3}(?:\.\d+)?)\s*% of (?:our |the (?:company.s )?)?(?:total )?outstanding common (?:stock|shares)\.?",re.I)
+            for t in p.paragraphs:
+                m=statement.fullmatch(t)
+                if m and float(m[1])<=100:
+                    found.append({**filing,"value":float(m[1]),"basis":"Issuer-disclosed aggregate beneficial ownership (%)","excerpt":t})
+            if len({v["value"] for v in found})==1:ownership[k]=found[0]
     patterns={
-      "competitive_advantage":r"\b(?:competitive advantage|market share|barriers to entry|exclusive license|patent portfolio)\b",
-      "investments":r"\b(?:capital expenditures|capital investment|acquisition of|investment in)\b",
-      "order_book":r"\b(?:order backlog|contract backlog|remaining performance obligations|firm orders)\b"}
-    if filing["form"] in {"10-K","10-K/A","20-F","40-F","8-K","6-K"}:
+      "competitive_advantage":r"\b(?:competitive advantages?|competitive strengths|market position|market share|barriers to entry|exclusive license|patent portfolio)\b",
+      "investments":r"\b(?:capital expenditures?|capital spending|capital investments?|acquisition of|investment in)\b",
+      "order_book":r"\b(?:backlog|unfilled orders|unsatisfied performance obligations|remaining performance obligations|firm orders)\b",
+      "news":r"\b(?:announced|entered into a material|completed the acquisition|reported financial results|declared a dividend)\b",
+      "sentiment":r"\b(?:investor sentiment|market sentiment|analyst ratings?|credit rating downgrade|credit rating upgrade)\b"}
+    if filing["form"] in {"10-Q","10-K","10-K/A","20-F","40-F","8-K","6-K"}:
       for k,pattern in patterns.items():
         matches=[t for t in p.paragraphs if 70<=len(t)<=1800 and re.search(pattern,t,re.I)]
-        if matches:excerpts[k]=[{"source":filing["source"],"filed":filing["filed"],"form":filing["form"],"excerpt":t[:850]} for t in matches[:2]]
+        if matches:
+            def snippet(t):
+                start=max(0,re.search(pattern,t,re.I).start()-260)
+                return t[start:start+850]
+            excerpts[k]=[{"source":filing["source"],"filed":filing["filed"],"form":filing["form"],"excerpt":snippet(t)} for t in matches[:2]]
     return ownership,excerpts
 
-def collect(edgar,cik,ticker,exchange,single_security,sub=None):
+def collect(edgar,cik,ticker,exchange,single_security,sub=None,priority=False):
     sub=sub or edgar.get(f"https://data.sec.gov/submissions/CIK{cik:010d}.json")
     if int(sub.get("cik",-1))!=cik or not any(edgar.ticker_key(t)==edgar.ticker_key(ticker) and edgar.exchange_key(e)==exchange for t,e in zip(sub.get("tickers",[]),sub.get("exchanges",[]))):
         raise ValueError("research_identity_mismatch")
     fs=filings(sub,cik)
     docs=[]
-    for group in ({"DEF 14A"},{"10-K","10-K/A","20-F","40-F"},{"8-K","6-K"}):
+    groups=[{"DEF 14A"},{"10-K","10-K/A","20-F","40-F"},{"8-K","6-K"}]
+    if priority:groups.append({"10-Q"})
+    for group in groups:
         recent=next((x for x in fs if x["form"] in group),None)
         if recent:docs.append(recent)
+    if priority:
+        docs.extend([x for x in fs if x["form"] in {"8-K","6-K"} and x not in docs and
+                     date.fromisoformat(x["filed"])>=date.today()-timedelta(days=90)][:3])
+    docs.sort(key=lambda f:f["filed"],reverse=True)
     ownership={};excerpts={};failures=[]
     for f in docs:
         try:
             html=edgar.get_document(f["source"])
             o,q=parse_document(html,f,single_security)
             ownership.update(o)
-            for k,v in q.items():excerpts.setdefault(k,[]).extend(v)
+            for k,v in q.items():excerpts[k]=(excerpts.get(k,[])+v)[:4]
         except Exception as exc:
             failures.append({"form":f["form"],"error_type":type(exc).__name__})
     return {"version":1,"cik":cik,"ticker":ticker,"exchange":exchange,"status":"partial" if failures else "ok","collected_at":datetime.now(timezone.utc).isoformat(),

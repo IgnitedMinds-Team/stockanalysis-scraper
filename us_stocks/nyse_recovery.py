@@ -77,6 +77,8 @@ def main():
                         e=edgar.collect(row)
                         result["evidence"]=e
                         if e["status"]=="ok":
+                            if row["ticker"]=="SYY" and cik==96021 and e["cik"]!=96021:
+                                e["successor_of"]=96021
                             cik=e["cik"]
                             single=e["issuer_market_evidence"]["single_listed_security"]
                             currency=row.get("currency") or "USD"
@@ -88,9 +90,9 @@ def main():
                         result.update(status="error",error_type=type(exc).__name__,error_stage=getattr(edgar,"stage","unknown"))
                         if row["ticker"]=="SYY":
                             print("NYSE_FINAL_SYY_ERROR="+result["error_stage"]+":"+result["error_type"],flush=True)
-                if row["research"] and cik and result["status"]!="identity_unverified":
+                if row["research"] and cik and result["status"]=="ok":
                     try:
-                        result["research"]=collect_research(edgar,cik,row["ticker"],"NYSE",single)
+                        result["research"]=collect_research(edgar,cik,row["ticker"],"NYSE",single,sub=edgar.last_submissions if row["financial"] else None,priority=row["priority"])
                         if result["research"]["status"]=="partial" and result["status"]=="ok":result["status"]="partial"
                     except Exception as exc:
                         result["research_error"]=type(exc).__name__

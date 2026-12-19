@@ -22,3 +22,9 @@ class PrecisionTests(unittest.TestCase):
         items={COMMON:[obs(100,start="2025-01-01"),obs(30,end="2026-03-31",start="2026-01-01",filed="2026-05-01",acc="0000000001-26-000002",form="10-Q"),obs(20,end="2025-03-31",start="2025-01-01",filed="2026-05-01",acc="0000000001-26-000002",form="10-Q")]}
         p=common_ttm(tax(items));self.assertEqual(p["annual"]["value"]+p["current_ytd"]["value"]-p["prior_ytd"]["value"],110)
         items[COMMON][2]["accn"]="0000000001-26-000003";self.assertIsNone(common_ttm(tax(items)))
+
+
+    def test_explicit_noncurrent_debt_with_leases(self):
+        items={"StockholdersEquity":[obs(100)],"DebtCurrent":[obs(15)],"LongTermDebtAndFinanceLeaseObligationsNoncurrent":[obs(25)]}
+        proof=annual_proofs(tax(items),"USD",["2025-12-31"])["2025-12-31"]["borrowings"]
+        self.assertEqual(sum(f["value"] for f in proof["components"]),40)

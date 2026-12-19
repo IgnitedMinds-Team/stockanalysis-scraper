@@ -24,3 +24,20 @@ class Research(unittest.TestCase):
         x=filings(sub,1,date(2026,12,19))
         self.assertEqual(len(x),1)
         self.assertTrue(x[0]["source"].endswith("/proxy.htm"))
+
+    def test_aggregate_statements_and_split_cells(self):
+        doc="""<div>Institutional investors held 61.2% of our outstanding common shares.</div>
+        <tr><td></td><td>All executive officers and directors (10 persons) as a group</td><td>2.8</td><td>%</td></tr>"""
+        o,_=parse_document(doc,self.f,True)
+        self.assertEqual(o["institutional_holding"]["value"],61.2)
+        self.assertEqual(o["insider_holding"]["value"],2.8)
+        for text in ["Vanguard owned 10% of our outstanding common stock.",
+                     "Institutional holders owned 65% of the float.",
+                     "Institutional investors held approximately 60% of our outstanding common shares."]:
+            self.assertFalse(parse_document("<div>"+text+"</div>",self.f,True)[0])
+
+    def test_inline_div_and_recent_event_are_review_only(self):
+        doc="<div>The company announced a <span>capital spending</span> program and discussed market sentiment in the fourth quarter.</div>"
+        _,items=parse_document(doc,{**self.f,"form":"10-Q"},True)
+        self.assertEqual(set(items),{"investments","news","sentiment"})
+        self.assertNotIn("verified",items["sentiment"][0])

@@ -69,6 +69,18 @@ class Edgar:
         ticker=self.ticker_key(row["ticker"])
         exchange=self.exchange_key(row["exchange"])
         matches={int(x["cik"]) for x in self.index if self.ticker_key(x.get("ticker"))==ticker and self.exchange_key(x.get("exchange"))==exchange}
+        if ticker=="SYY" and exchange=="NYSE" and date.today()>=date(2026,12,16):
+            # 96021 / 0001104659-26-137621: the NYSE listing transferred
+            # to Sysco Holdings. A stale primary index cannot revive 96021.
+            matches.discard(96021)
+            if not matches:
+                if self.alternative_index is None:
+                    self.alternative_index=list(self.get("https://www.sec.gov/files/company_tickers.json").values())
+                matches={int(x["cik_str"]) for x in self.alternative_index
+                         if self.ticker_key(x.get("ticker"))==ticker and int(x["cik_str"])!=96021}
+                if not matches:
+                    self.identity_reason="successor_listing_pending"
+                    return None
         if len(matches)==1:
             return next(iter(matches))
         if matches:
@@ -118,15 +130,20 @@ class Edgar:
             # Retain verified identity and filings; do not fabricate financial facts.
             facts={"cik":cik,"facts":{}}
         self.stage="identity_validation"
-        if int(sub.get("cik",-1))!=cik:
-            raise ValueError("SEC submissions identity mismatch")
-        if int(facts.get("cik",-1))!=cik:
+        if str(sub.get("cik","")).lstrip("0")!=str(cik):
+            return {"status":"identity_unverified","identity_reason":"submissions_cik_mismatch"}
+        if row.get("cik") and int(row["cik"])!=cik:
+            if not (row["ticker"]=="SYY" and row["exchange"]=="NYSE" and row["cik"]==96021 and
+                    re.fullmatch(r"sysco holdings corp(?:oration)?[.]?",str(sub.get("name","")).strip(),re.I)):
+                return {"status":"identity_unverified","identity_reason":"issuer_change_requires_review"}
+        if str(facts.get("cik","")).lstrip("0")!=str(cik):
             # Never use financial facts belonging to another issuer.
             return {"status":"identity_unverified","identity_reason":"companyfacts_identity_mismatch"}
         if not any(self.ticker_key(t)==self.ticker_key(row["ticker"]) and self.exchange_key(e)==self.exchange_key(row["exchange"]) for t,e in zip(sub.get("tickers",[]),sub.get("exchanges",[]))):
-            raise ValueError("SEC ticker mismatch")
+            return {"status":"identity_unverified","identity_reason":"submissions_ticker_exchange_mismatch"}
         self.stage="financial_extraction"
         self.last_facts=facts
+        self.last_submissions=sub
         annual,quarterly=financial_periods(facts)
         return {"status":"ok","cik":cik,"ticker":row["ticker"],"exchange":row["exchange"],"source":facts_url,"submissions_source":sub_url,
                 "annual":annual,"quarterly":quarterly,"native_financial_evidence":native_financial_evidence(facts),"issuer_market_evidence":{**issuer_market_evidence(facts),"single_listed_security":len(set(sub.get("tickers",[])))==1 and len(sub.get("tickers",[]))==1},"issuer_is_fund":any(form in ("N-CSR","N-CSRS","N-CEN","N-2","N-2/A") for form in sub.get("filings",{}).get("recent",{}).get("form",[])),"issuer_sic":str(sub.get("sic") or "").zfill(4) if str(sub.get("sic") or "").isdigit() and 0<int(sub["sic"])<=9999 else None,"issuer_sic_description":sub.get("sicDescription"),"filings":recent_filings(sub,cik)}
@@ -140,7 +157,7 @@ TAGS={
  "Operating Income":("USD",("OperatingIncomeLoss",)),
  "Gross Profit":("USD",("GrossProfit",)),
  "Income Before Tax":("USD",("IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest",)),
- "Interest Expense":("USD",("InterestExpense","InterestAndDebtExpense")),
+ "Interest Expense":("USD",("InterestExpense","InterestAndDebtExpense","InterestExpenseNonOperating")),
  "Income Tax Expense":("USD",("IncomeTaxExpenseBenefit",)),
  "Net Interest Income":("USD",("InterestIncomeExpenseNet",)),
  "Noninterest Income":("USD",("NoninterestIncome",)),

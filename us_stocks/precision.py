@@ -12,12 +12,14 @@ DEBT_PATTERNS=(
  ("LongTermDebtAndCapitalLeaseObligations","ShortTermBorrowings"),
  ("LongTermDebtAndCapitalLeaseObligationsCurrent","LongTermDebtAndCapitalLeaseObligationsNoncurrent","ShortTermBorrowings"),
  ("CurrentBorrowings","NoncurrentBorrowings"),
+ ("DebtCurrent","LongTermDebtAndFinanceLeaseObligationsNoncurrent"),
+ ("DebtCurrent","LongTermDebtAndCapitalLeaseObligationsNoncurrent"),
  ("LongTermDebtAndFinanceLeaseObligations","ShortTermBorrowings"),
  ("LongTermDebtAndFinanceLeaseObligationsCurrent","LongTermDebtAndFinanceLeaseObligationsNoncurrent","ShortTermBorrowings"),
 )
 EQ=("StockholdersEquity","EquityAttributableToOwnersOfParent")
 PRETAX=("IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest","ProfitLossBeforeTax")
-INTEREST=("InterestExpense","InterestAndDebtExpense")
+INTEREST=("InterestExpense","InterestAndDebtExpense","InterestExpenseNonOperating")
 CL=("LiabilitiesCurrent","CurrentLiabilities")
 COMMON="NetIncomeLossAvailableToCommonStockholdersBasic"
 
