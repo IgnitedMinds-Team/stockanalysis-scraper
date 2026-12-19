@@ -12,13 +12,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: e0ee1e66f002328cb240e14f79d4e3f83af7113e
+          ref: 2357a3417fa711862b7a93787bb93ea817f7a9ac
           persist-credentials: false
           path: scraper
       - uses: actions/checkout@v4
         with:
           repository: IgnitedMinds-Team/stockanalysis
-          ref: bf3692626502c0f9df9743482da34091056c9fbf
+          ref: 21a881f2a7f88e44425ff8db830d4136dc962e6a
           token: ${{ secrets.US_APP_READ_TOKEN }}
           persist-credentials: false
           path: private-app
@@ -39,10 +39,22 @@ jobs:
       - name: Financial and storage regression
         working-directory: private-app
         run: |
-          node --test us-stocks/financial-consistency-v2.test.js us-stocks/regression.test.js us-stocks/github-store.test.js us-stocks/sec-ingestion.test.js us-stocks/sec-screening.test.js us-stocks/excel.test.js us-stocks/export.test.js us-stocks/combined-financial-recovery.test.js
+          node --test us-stocks/financial-consistency-v2.test.js us-stocks/regression.test.js us-stocks/github-store.test.js us-stocks/sec-ingestion.test.js us-stocks/sec-screening.test.js us-stocks/excel.test.js us-stocks/export.test.js us-stocks/combined-financial-recovery.test.js us-stocks/market.test.js
+      - name: Browser navigation and US column alignment
+        working-directory: private-app
+        run: |
+          npm install --prefix "$RUNNER_TEMP/us-browser-deps" --no-audit --no-fund --ignore-scripts playwright@1.58.2
+          export US_PLAYWRIGHT_PATH="$RUNNER_TEMP/us-browser-deps/node_modules/playwright"
+          "$RUNNER_TEMP/us-browser-deps/node_modules/.bin/playwright" install --with-deps chromium
+          if node us-stocks/browser.test.js > "$RUNNER_TEMP/us-browser.log" 2>&1; then
+            echo "US browser regression passed."
+          else
+            grep -E '^BROWSER_STAGE=[a-z-]+$' "$RUNNER_TEMP/us-browser.log" || true
+            exit 1
+          fi
       - name: Cleanup
         if: always()
-        run: rm -rf private-app scraper
+        run: rm -rf private-app scraper "$RUNNER_TEMP/us-browser-deps" "$RUNNER_TEMP/us-browser.log" 
   audit:
     needs: regression
     if: github.ref == 'refs/heads/main'
@@ -53,7 +65,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: IgnitedMinds-Team/stockanalysis
-          ref: bf3692626502c0f9df9743482da34091056c9fbf
+          ref: 21a881f2a7f88e44425ff8db830d4136dc962e6a
           token: ${{ secrets.US_APP_READ_TOKEN }}
           persist-credentials: false
           path: private-app
@@ -84,11 +96,13 @@ jobs:
               records.push(...shard.records);
             }
           }
-          const rows=buildRows(records);
+          const marketFile='private-data/us-data/v1/market/quotes.json';
+          const market=fs.existsSync(marketFile)?decodeShard(JSON.parse(fs.readFileSync(marketFile,'utf8'))):null;
+          const rows=buildRows(records,Date.now(),market);
           if(rows.length!==records.length||!rows.length)throw Error('Missing or duplicate security records');
           const counts={};
           for(const record of records){
-            const sic=record.secEvidence?.issuer_sic;
+            const sic=record.secEvidence?.issuer_sic||record.secEvidence?.sic;
             const k=/^\d{4}$/.test(String(sic||''))?'stored_sic_present':'stored_sic_missing';
             counts[k]=(counts[k]||0)+1;
           }
@@ -97,6 +111,8 @@ jobs:
             inc('exchange:'+r.exchange);inc('decision:'+r.screen.overall);inc('sector:'+ (r.issuer_type||'unknown'));
             if(r.identityVerified)inc('identity_verified');
             if(r.rank!=null)inc('ranked');
+            if(r.screen.reviewEligible)inc('review_candidates');
+            for(let i=0;i<3;i++)if(r.screen.rounds[i])inc('round_reached:'+(i+1));
             if(r.quarterly?.some(q=>Object.values(q.sources||{}).some(s=>s.derivation==='ytd_difference')))inc('quarterly_ytd_reconstructed');
             if(r.currency)inc('currency:'+r.currency);
             for(const k of ['revenue','net_profit','eps','opm','roe','roce','operating_return_on_capital','debt_to_equity','roa','net_interest_income','insurance_claims_ratio','net_loan_to_deposit_ratio','loan_loss_allowance_ratio','insurance_acquisition_costs','real_estate_assets'])if(Number.isFinite(r.latest?.[k]))inc('available:'+k);
@@ -117,13 +133,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: e0ee1e66f002328cb240e14f79d4e3f83af7113e
+          ref: 2357a3417fa711862b7a93787bb93ea817f7a9ac
           persist-credentials: false
           path: scraper
       - uses: actions/checkout@v4
         with:
           repository: IgnitedMinds-Team/stockanalysis
-          ref: bf3692626502c0f9df9743482da34091056c9fbf
+          ref: 21a881f2a7f88e44425ff8db830d4136dc962e6a
           token: ${{ secrets.US_APP_READ_TOKEN }}
           persist-credentials: false
           path: private-app
@@ -134,6 +150,20 @@ jobs:
         with:
           node-version: '22'
       - run: pip install requests
+      - name: Verify the public market source without storing prices
+        working-directory: scraper
+        run: |
+          PYTHONPATH=us_stocks python - <<'PY'
+          import requests
+          from market import query, quote, day
+          with requests.Session() as s:
+              for symbol,exchange in [('AAPL','NASDAQ'),('GWW','NYSE')]:
+                  rows=query(s,"SELECT s.act_symbol,s.security_name,s.listing_exchange,s.is_etf,s.is_test_issue,s.last_seen,o.date,o.close,o.volume FROM symbol s JOIN ohlcv o ON s.act_symbol=o.act_symbol WHERE s.act_symbol='"+symbol+"' ORDER BY o.date DESC LIMIT 1")
+                  assert len(rows)==1
+                  q=quote(rows[0],day(rows[0]['date']))
+                  assert q and q['exchange']==exchange and q['close']>0
+                  print('VERIFIED_EOD',symbol,q['as_of'])
+          PY
       - name: Fetch public SEC sample without writing the database
         env:
           SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
