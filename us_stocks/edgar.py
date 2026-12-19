@@ -95,7 +95,7 @@ class Edgar:
         if not any(self.ticker_key(t)==self.ticker_key(row["ticker"]) and self.exchange_key(e)==self.exchange_key(row["exchange"]) for t,e in zip(sub.get("tickers",[]),sub.get("exchanges",[]))):
             raise ValueError("SEC ticker mismatch")
         return {"status":"ok","cik":cik,"ticker":row["ticker"],"exchange":row["exchange"],"source":facts_url,"submissions_source":sub_url,
-                "annual":annual_facts(facts),"quarterly":quarterly_facts(facts),"native_financial_evidence":native_financial_evidence(facts),"issuer_market_evidence":{**issuer_market_evidence(facts),"single_listed_security":len(set(sub.get("tickers",[])))==1 and len(sub.get("tickers",[]))==1},"issuer_is_fund":any(form in ("N-CSR","N-CSRS","N-CEN","N-2","N-2/A") for form in sub.get("filings",{}).get("recent",{}).get("form",[])),"issuer_sic":sub.get("sic"),"issuer_sic_description":sub.get("sicDescription"),"filings":recent_filings(sub,cik)}
+                "annual":annual_facts(facts),"quarterly":quarterly_facts(facts),"native_financial_evidence":native_financial_evidence(facts),"issuer_market_evidence":{**issuer_market_evidence(facts),"single_listed_security":len(set(sub.get("tickers",[])))==1 and len(sub.get("tickers",[]))==1},"issuer_is_fund":any(form in ("N-CSR","N-CSRS","N-CEN","N-2","N-2/A") for form in sub.get("filings",{}).get("recent",{}).get("form",[])),"issuer_sic":str(sub.get("sic") or "").zfill(4) if str(sub.get("sic") or "").isdigit() and 0<int(sub["sic"])<=9999 else None,"issuer_sic_description":sub.get("sicDescription"),"filings":recent_filings(sub,cik)}
 
 # Only consolidated, standard US-GAAP facts in matching units.
 TAGS={
@@ -109,6 +109,7 @@ TAGS={
  "Interest Expense":("USD",("InterestExpense","InterestAndDebtExpense")),
  "Income Tax Expense":("USD",("IncomeTaxExpenseBenefit",)),
  "Net Interest Income":("USD",("InterestIncomeExpenseNet",)),
+ "Noninterest Income":("USD",("NoninterestIncome",)),
  "Provision For Credit Losses":("USD",("ProvisionForLoanLeaseAndOtherLosses",)),
  "Insurance Premiums Earned":("USD",("PremiumsEarnedNet",)),
  "Insurance Claims Expense":("USD",("PolicyholderBenefitsAndClaimsIncurredNet",)),
@@ -122,6 +123,9 @@ TAGS={
  "Current Debt":("USD",("DebtCurrent",)),
  "Long Term Debt Current":("USD",("LongTermDebtCurrent",)),
  "Long Term Debt Noncurrent":("USD",("LongTermDebtNoncurrent",)),
+ "Long Term Debt And Finance Leases":("USD",("LongTermDebtAndCapitalLeaseObligations",)),
+ "Long Term Debt And Finance Leases Current":("USD",("LongTermDebtAndCapitalLeaseObligationsCurrent",)),
+ "Long Term Debt And Finance Leases Noncurrent":("USD",("LongTermDebtAndCapitalLeaseObligationsNoncurrent",)),
  "Short Term Borrowings":("USD",("ShortTermBorrowings",)),
  "Net Loans":("USD",("LoansAndLeasesReceivableNetReportedAmount",)),
  "Gross Loans":("USD",("LoansAndLeasesReceivableBeforeFeesGross",)),
@@ -135,7 +139,7 @@ TAGS={
  "Capital Expenditure":("USD",("PaymentsToAcquirePropertyPlantAndEquipment",)),
  "Diluted Weighted Average Shares":("shares",("WeightedAverageNumberOfDilutedSharesOutstanding",))
 }
-INSTANT={"Current Debt","Net Loans","Gross Loans","Loan Loss Allowance","Deposits","Insurance Acquisition Costs","Real Estate Assets","Total Debt","Total Assets","Current Assets","Total Liabilities","Current Liabilities","Stockholders Equity","Cash And Cash Equivalents","Long Term Debt Current","Long Term Debt Noncurrent","Short Term Borrowings"}
+INSTANT={"Long Term Debt And Finance Leases","Long Term Debt And Finance Leases Current","Long Term Debt And Finance Leases Noncurrent","Current Debt","Net Loans","Gross Loans","Loan Loss Allowance","Deposits","Insurance Acquisition Costs","Real Estate Assets","Total Debt","Total Assets","Current Assets","Total Liabilities","Current Liabilities","Stockholders Equity","Cash And Cash Equivalents","Long Term Debt Current","Long Term Debt Noncurrent","Short Term Borrowings"}
 IFRS_TAGS={
  "Total Revenue":("Revenue",), "Net Income":("ProfitLossAttributableToOwnersOfParent",),
  "Income Before Tax":("ProfitLossBeforeTax",), "Interest Expense":("InterestExpense",),
@@ -195,6 +199,7 @@ def period_facts(body,quarterly=False,currency="USD",taxonomy_name=None):
         tag_map={label:(TAGS[label][0],tags) for label,tags in IFRS_TAGS.items()}
     # Retain native-currency evidence separately from the existing USD contract.
     out={}
+    observations={}
     forms=("10-Q","10-Q/A","10-K","10-K/A","20-F","20-F/A","40-F","40-F/A","6-K") if quarterly else ("10-K","10-K/A","20-F","20-F/A","40-F","40-F/A")
     for label,(unit,tags) in tag_map.items():
         unit=unit.replace("USD",currency)
@@ -223,8 +228,10 @@ def period_facts(body,quarterly=False,currency="USD",taxonomy_name=None):
                     continue
                 key=end.isoformat()
                 old=by_end.get(key)
+                f={"value":x["val"],"tag":tag,"unit":unit,"filed":x["filed"],"accession":x["accn"],"form":x["form"],"start":x.get("start"),"end":key}
+                observations.setdefault((label,key),[]).append(f)
                 if old is None or (old["tag"]==tag and x["filed"]>old["filed"]):
-                    by_end[key]={"value":x["val"],"tag":tag,"unit":unit,"filed":x["filed"],"accession":x["accn"],"form":x["form"],"start":x.get("start"),"end":key}
+                    by_end[key]=f
         if quarterly and label not in INSTANT and unit==currency:
             # SEC reports many cash flows only cumulatively. EPS, weighted-average shares,
             # balance sheet facts and ratios are not additive.
@@ -233,6 +240,29 @@ def period_facts(body,quarterly=False,currency="USD",taxonomy_name=None):
                     by_end.setdefault(end,derived)
         for end,x in sorted(by_end.items())[-(12 if quarterly else 6):]:
             out.setdefault(end,{})[label]=x
+    # When a later comparative filing repeats a value, retain a coherent
+    # same-filing observation rather than rejecting a valid ratio. Never reconcile
+    # differing values, durations, currencies, or tags.
+    for end,row in out.items():
+        for label,f in list(row.items()):
+            if f.get("derivation"):continue
+            same=[x for x in observations.get((label,end),[]) if x["tag"]==f["tag"] and x["filed"]==f["filed"] and x["start"]==f["start"]]
+            if len({x["value"] for x in same})>1:del row[label]
+        for anchor,labels in (
+            ("Total Revenue",("Operating Income","Gross Profit")),
+            ("Net Interest Income",("Noninterest Income",)),
+            ("Income Before Tax",("Interest Expense",)),
+            ("Stockholders Equity",("Net Income","Total Debt","Current Debt","Long Term Debt Current","Long Term Debt Noncurrent","Short Term Borrowings","Long Term Debt And Finance Leases","Long Term Debt And Finance Leases Current","Long Term Debt And Finance Leases Noncurrent")),
+            ("Total Assets",("Current Liabilities",)),
+        ):
+            a=row.get(anchor)
+            if not a:continue
+            for label in labels:
+                f=row.get(label)
+                if not f or f.get("derivation") or f["accession"]==a["accession"]:continue
+                choices=[x for x in observations.get((label,end),[]) if x["accession"]==a["accession"] and x["tag"]==f["tag"] and x["start"]==f["start"]]
+                if choices and all(x["value"]==f["value"] for x in choices):
+                    row[label]=max(choices,key=lambda x:x["filed"])
     # Anchor annual balance-sheet observations to reported full-year income periods.
     if not quarterly:
         dates={end for end,row in out.items() if any(k not in INSTANT for k in row)}
@@ -243,13 +273,17 @@ def issuer_market_evidence(body):
     """Reported observations, never a current quote or market capitalization."""
     out={}
     dei=body.get("facts",{}).get("dei",{})
-    for label,tag,unit in (("shares_outstanding","EntityCommonStockSharesOutstanding","shares"),("public_float","EntityPublicFloat","USD")):
+    for label,tax,tag,unit in (
+        ("shares_outstanding",dei,"EntityCommonStockSharesOutstanding","shares"),
+        ("public_float",dei,"EntityPublicFloat","USD"),
+        ("balance_sheet_shares",body.get("facts",{}).get("us-gaap",{}),"CommonStockSharesOutstanding","shares"),
+    ):
         candidates=[]
-        for x in dei.get(tag,{}).get("units",{}).get(unit,[]):
+        for x in tax.get(tag,{}).get("units",{}).get(unit,[]):
             try:
                 end=date.fromisoformat(x["end"]); filed=date.fromisoformat(x["filed"])
                 if x.get("start") or not end<=filed<=date.today(): continue
-                if x.get("form") not in ("10-K","10-K/A","10-Q","10-Q/A","20-F","40-F"): continue
+                if x.get("form") not in ("10-K","10-K/A","10-Q","10-Q/A","20-F","20-F/A","40-F","40-F/A"): continue
                 v=x["val"]
                 if isinstance(v,bool) or not isinstance(v,(int,float)) or not math.isfinite(v) or v<=0: continue
                 if not re.fullmatch(r"\d{10}-\d{2}-\d{6}",x["accn"]): continue
@@ -261,6 +295,12 @@ def issuer_market_evidence(body):
             selected=[x for x in candidates if (x["end"],x["filed"])==latest]
             if len({x["value"] for x in selected})==1:
                 out[label]=selected[0]
+            elif label=="shares_outstanding":
+                out["shares_ambiguous"]=True
+    # Cover-page share count is preferred; only use an actual outstanding-share
+    # balance when the cover-page observation is absent (not conflicting).
+    if "shares_outstanding" not in out and not out.get("shares_ambiguous") and "balance_sheet_shares" in out:
+        out["shares_outstanding"]=out["balance_sheet_shares"]
     return out
 
 def annual_facts(body):
@@ -299,3 +339,4 @@ def native_financial_evidence(body):
             _,name,a,q=max(candidates,key=lambda x:x[0])
             out[c]={"annual":a,"quarterly":q,"taxonomy":name}
     return out
+
