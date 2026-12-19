@@ -20,3 +20,10 @@ class MarketTests(unittest.TestCase):
     def test_stale_session_rejected(self):
         with patch('market.query',return_value=[{'latest':'2026-12-01'}]):
             with self.assertRaises(ValueError):collect_quotes(None,date(2026,12,18))
+    def test_bulk_query_failure_reduces_page_size(self):
+        rows=[self.row(f'T{i:04}') for i in range(1000)]
+        with patch('market.query',side_effect=[[{'latest':D.isoformat()}],ValueError('Market query unsuccessful'),*([rows[i:i+100] for i in range(0,1000,100)]),[],[],[{'n':'0'}]]) as q,patch('market.time.sleep'):
+            out=collect_quotes(None,date(2026,12,18))
+        self.assertEqual(len(out['records']),1000)
+        self.assertTrue(q.call_args_list[1].args[1].endswith('LIMIT 200'))
+        self.assertTrue(q.call_args_list[2].args[1].endswith('LIMIT 100'))
