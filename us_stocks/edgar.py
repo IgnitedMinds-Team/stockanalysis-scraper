@@ -15,7 +15,12 @@ class Edgar:
     def get(self,url):
         for attempt in range(3):
             time.sleep(0.25)
-            response=self.session.get(url,timeout=30)
+            try:
+                response=self.session.get(url,timeout=30)
+            except (requests.Timeout,requests.ConnectionError):
+                if attempt==2:raise
+                time.sleep(2**attempt*5)
+                continue
             if response.status_code in (429,500,502,503,504):
                 time.sleep(2**attempt*5)
                 continue
