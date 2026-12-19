@@ -34,6 +34,16 @@ test('private NYSE batch staging is resumable and checks exact identity',()=>{
   assert.equal(index.records.find(r=>r.identity.ticker===ticker).secEvidence.issuer_sic,'1234');
   assert.equal(run('plan',plan).status,0);
   const pending=JSON.parse(fs.readFileSync(plan));assert.equal(pending.length,1948);assert(pending.some(r=>r.ticker===initial[1]));
+  const before=JSON.parse(fs.readFileSync(rec(ticker)));
+  write(batch,[{ticker,status:'ok',collected_at,precision:{version:1,cik:1,currency:'USD',annual:{},common_ttm:null}}]);
+  assert.equal(run('apply-precision',batch).status,0);
+  const after=JSON.parse(fs.readFileSync(rec(ticker)));
+  assert.equal(after.secEvidence.metric_precision.cik,1);
+  delete after.secEvidence.metric_precision;
+  assert.deepEqual(after,before);
+  const updated=decodeShard(JSON.parse(fs.readFileSync(path.join(root,'index/NYSE',shardFor('NYSE',ticker)+'.json'))));
+  assert.equal(updated.records.find(r=>r.identity.ticker===ticker).secEvidence.metric_precision.version,1);
+  write(batch,[{ticker,status:'ok',collected_at,precision:{version:1,cik:999,currency:'USD',annual:{}}}]);assert.notEqual(run('apply-precision',batch).status,0);
   write(batch,[{ticker:initial[2],collected_at,evidence:e}]);assert.notEqual(run('apply',batch).status,0);
  }finally{fs.rmSync(tmp,{recursive:true,force:true});}
 });
