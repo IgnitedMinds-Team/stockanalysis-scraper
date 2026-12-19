@@ -61,6 +61,12 @@ if(operation==='plan'){
  }
  for(const p of dirty)put(path.join(root,'index',p+'.json'),encodeShard(parts.get(p)));
  put(ckPath,JSON.stringify(ck));console.log('NYSE_BATCH_STAGED='+batch.length);
+}else if(operation==='market-ready'){
+ const file=path.join(root,'market/quotes.json'),snapshot=validateMarketSnapshot(decodeShard(read(file)));
+ assert(snapshot.split_checked&&snapshot.split_coverage_start&&snapshot.records.length>=1000,'Missing split/quote evidence');
+ const age=(Date.now()-Date.parse(snapshot.as_of))/86400000;
+ assert(age>=0&&age<4,'Stored EOD session no longer recent enough');
+ console.log('NYSE_MARKET_REUSE='+snapshot.as_of+' QUOTES='+snapshot.records.length);
 }else if(operation==='market'){
  const s=validateMarketSnapshot(read(arg));assert(s.records.length>=1000);
  // A failed refresh must not overwrite previously verified, usable evidence.
@@ -77,24 +83,28 @@ if(operation==='plan'){
  const metrics=['revenue','net_profit','eps','opm','roe','roce','debt_to_equity','cmp','market_cap','pe','industry_pe','peg'];
  const count=(set,field)=>set.filter(r=>Number.isFinite(r.latest?.[field]??r[field])).length;
  const summarize=(records,snapshot)=>{
-  const result=buildRows(records,Date.now(),snapshot).filter(r=>r.exchange==='NYSE'),decisions={},reasons={},rounds={},issues={};
+  const result=buildRows(records,Date.now(),snapshot).filter(r=>r.exchange==='NYSE'),decisions={},reasons={},rounds={},issues={},valuation_bases={};
   assert.equal(result.length,1949);
   const inc=(obj,k)=>obj[k]=(obj[k]||0)+1;
   for(const r of result){
-   inc(decisions,r.screen.overall);inc(reasons,r.market_recovery_reason||'complete');
+   inc(decisions,r.screen.overall);inc(reasons,r.market_recovery_reason||'complete');if(Number.isFinite(r.pe))inc(valuation_bases,r.pe_basis_code||'legacy');
    for(const k of ['cap_recovery_reason','pe_recovery_reason','peg_recovery_reason'])if(r[k])inc(reasons,k+':'+r[k]);
    for(const [i,v] of r.screen.rounds.entries())if(v){inc(rounds,'round_'+(i+1));for(const c of v.checks)if(c.kind==='unknown')inc(issues,c.id);}
    if(r.rank!=null)assert(r.screen.rankEligible);
   }
   const eligible=records.filter(r=>r.identity.exchange==='NYSE'&&r.identityVerified&&r.lastIdentityStatus==='ok'&&validSECIdentity(r.identity,{...r.secEvidence,filings:[]}));
-  return {total:result.length,coverage:Object.fromEntries(metrics.map(k=>[k,count(result,k)])),identity_verified:result.filter(r=>r.identityVerified).length,sic:eligible.filter(r=>/^\d{4}$/.test(String(r.secEvidence.issuer_sic||r.secEvidence.sic||''))).length,reported_shares:eligible.filter(r=>Number.isFinite(r.secEvidence.issuer_market_evidence?.shares_outstanding?.value)).length,decisions,rounds,ranked:result.filter(r=>r.rank!=null).length,unranked_review:result.filter(r=>r.screen.reviewEligible).length,reasons,unknown_checks:issues};
+  return {total:result.length,coverage:Object.fromEntries(metrics.map(k=>[k,count(result,k)])),identity_verified:result.filter(r=>r.identityVerified).length,sic:eligible.filter(r=>/^\d{4}$/.test(String(r.secEvidence.issuer_sic||r.secEvidence.sic||''))).length,reported_shares:eligible.filter(r=>Number.isFinite(r.secEvidence.issuer_market_evidence?.shares_outstanding?.value)).length,decisions,rounds,valuation_bases,ranked:result.filter(r=>r.rank!=null).length,unranked_review:result.filter(r=>r.screen.reviewEligible).length,reasons,unknown_checks:issues};
  };
  const before=summarize(baseline,previous),after=summarize(rows,fresh),statuses={};
  for(const c of Object.values(ck.records))statuses[c.status]=(statuses[c.status]||0)+1;
  console.log(JSON.stringify({checkpoint:statuses,market_session:fresh.as_of,split_coverage_start:fresh.split_coverage_start,before,after}));
  assert.equal(Object.keys(ck.records).length,1949,'Not all NYSE records attempted');
  // Re-read each staged full record and compare the compact index, not just output counts.
- for(const r of ny)if(ck.records[r.identity.ticker]?.status!=='error')assert.deepEqual(JSON.parse(JSON.stringify(compactRecord(read(recordPath(r.identity.ticker))))),r);
- for(const k of ['cmp','market_cap','pe','industry_pe','peg'])assert(after.coverage[k]>0,'No verified '+k+' recovered');
+ try{
+  for(const r of ny)if(ck.records[r.identity.ticker]?.status!=='error')assert.deepEqual(JSON.parse(JSON.stringify(compactRecord(read(recordPath(r.identity.ticker))))),r);
+ }catch{console.error('NYSE_AUDIT_GATE=record_index_readback_failed');throw Error('Staged full-record/index mismatch');}
+ console.log('NYSE_AUDIT_GATE=record_index_readback_passed');
+ for(const k of ['cmp','market_cap','pe','industry_pe','peg'])if(!(after.coverage[k]>0)){console.error('NYSE_AUDIT_GATE=missing_'+k);throw Error('Missing valuation coverage');}
+ if(after.coverage.pe<=38||after.coverage.peg<13){console.error('NYSE_AUDIT_GATE=valuation_recovery_not_improved');throw Error('Valuation recovery did not improve');}
  assert(after.sic>0&&after.reported_shares>0,'Missing issuer evidence');
 }else throw Error('Unknown operation');
