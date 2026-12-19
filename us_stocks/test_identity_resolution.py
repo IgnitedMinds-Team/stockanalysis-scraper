@@ -50,3 +50,22 @@ class IdentityResolutionTests(unittest.TestCase):
     def test_submissions_exchange_reason(self):
         self.edgar.get.return_value["exchanges"]=["NYSE"]
         self.assertEqual(self.edgar.collect(self.row)["identity_reason"],"submissions_ticker_exchange_mismatch")
+
+
+    def test_retired_sysco_cik_is_never_reused(self):
+        row={"exchange":"NYSE","ticker":"SYY","cik":96021}
+        self.edgar.index=[dict(row)]
+        self.edgar.alternative_index=[]
+        self.assertEqual(self.edgar.collect(row)["identity_reason"],"successor_listing_pending")
+        self.edgar.alternative_index=[{"ticker":"SYY","cik_str":123}]
+        sub={"cik":"0000000123","tickers":["SYY"],"exchanges":["NYSE"],"name":"Other Corp"}
+        self.edgar.get.side_effect=[sub,{"cik":123,"facts":{}}]
+        self.assertEqual(self.edgar.collect(row)["identity_reason"],"issuer_change_requires_review")
+        sub["name"]="Sysco Holdings Corporation"
+        self.edgar.get.side_effect=[sub,{"cik":123,"facts":{}}]
+        self.assertEqual(self.edgar.collect(row)["cik"],123)
+
+    def test_conflicting_submission_has_specific_reason(self):
+        self.edgar.index=[{**self.row,"cik":123}]
+        self.edgar.get.side_effect=[{"cik":123,"tickers":["ABC"],"exchanges":["NYSE"]},{"cik":123}]
+        self.assertEqual(self.edgar.collect(self.row)["identity_reason"],"submissions_ticker_exchange_mismatch")
