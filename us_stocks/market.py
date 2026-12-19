@@ -70,26 +70,53 @@ def collect_quotes(session, today=None, page_size=200):
         time.sleep(.25)
     else:raise ValueError("Market pagination did not complete")
     if len(quotes)<1000:raise ValueError("Market coverage unexpectedly low")
-    # Split history is independent; if unavailable, keep closing prices but withhold split-sensitive derived ratios.
+    # Explicit bounded coverage: PEG can span up to five years. A short
+    # page is not proof of completion; stop only at an empty final page.
+    split_start=session_date-timedelta(days=2300)
     split_checked=False; split_dates={}
     try:
-        # Official repository publishes the split table separately; check dates, not split ratios.
-        start=session_date-timedelta(days=550)
-        split_rows=query(session,"SELECT act_symbol,MAX(date) AS last_split FROM split WHERE date >= '"+start.isoformat()+"' AND date <= '"+session_date.isoformat()+"' GROUP BY act_symbol ORDER BY act_symbol")
-        if len(split_rows)>=1000:raise ValueError("Possible split result truncation")
-        for r in split_rows:
-            sym=r["act_symbol"]; dt=day(r["last_split"])
-            if not SYMBOL.fullmatch(sym) or not start<=dt<=session_date or sym in split_dates: raise ValueError("Invalid split evidence")
-            split_dates[sym]=dt.isoformat()
-        # Verify number of groups independently to reject truncated results.
-        count=query(session,"SELECT COUNT(DISTINCT act_symbol) AS n FROM split WHERE date >= '"+start.isoformat()+"' AND date <= '"+session_date.isoformat()+"'")
-        if len(count)!=1 or int(count[0]["n"])!=len(split_dates):raise ValueError("Split result incomplete")
+        split_dates=collect_splits(session,split_start,session_date)
         split_checked=True
     except (ValueError,TypeError,KeyError,requests.RequestException):
+        # Keep valid prices; do not make split-sensitive valuations.
         split_dates={}
-    return {"version":2,"source":SOURCE,"license":LICENSE,"as_of":session_date.isoformat(),"collected_at":datetime.now(timezone.utc).isoformat(),"split_checked":split_checked,"records":[{**q,"last_split":split_dates.get(q["ticker"])} for q in sorted(quotes.values(),key=lambda x:(x["exchange"],x["ticker"]))]}
+    return {"version":2,"source":SOURCE,"license":LICENSE,"as_of":session_date.isoformat(),"collected_at":datetime.now(timezone.utc).isoformat(),"split_checked":split_checked,"split_coverage_start":split_start.isoformat() if split_checked else None,"records":[{**q,"last_split":split_dates.get(q["ticker"])} for q in sorted(quotes.values(),key=lambda x:(x["exchange"],x["ticker"]))]}
+
+def collect_splits(session,start,end,page_size=200):
+    """Primary key (act_symbol, ex_date), documented by the data publisher.
+    Traverse the small complete split table, then restrict dates locally.
+    """
+    cursor_symbol=""; cursor_date="1900-01-01"
+    splits={}; total=0
+    for _ in range(600):
+        sql=("SELECT act_symbol,ex_date FROM `split` WHERE (act_symbol > '"+cursor_symbol+"' "
+             "OR (act_symbol = '"+cursor_symbol+"' AND ex_date > '"+cursor_date+"')) "
+             "ORDER BY act_symbol,ex_date LIMIT "+str(page_size))
+        try:
+            rows=query(session,sql)
+        except (ValueError,requests.RequestException):
+            if page_size<=20: raise
+            page_size=max(20,page_size//2)
+            continue
+        if not rows:
+            count=query(session,"SELECT COUNT(*) AS n FROM `split`")
+            if len(count)!=1 or total<1 or int(count[0]["n"])!=total:
+                raise ValueError("Incomplete split table")
+            return splits
+        total+=len(rows)
+        for row in rows:
+            symbol=row["act_symbol"]; dt=day(row["ex_date"])
+            if not isinstance(symbol,str) or not CURSOR.fullmatch(symbol):
+                raise ValueError("Invalid split evidence")
+            key=(symbol,dt.isoformat())
+            if key<=(cursor_symbol,cursor_date):raise ValueError("Nonadvancing split pagination")
+            cursor_symbol,cursor_date=key
+            if start<=dt<=end and SYMBOL.fullmatch(symbol):splits[symbol]=dt.isoformat()
+        time.sleep(.25)
+    raise ValueError("Split pagination did not complete")
 if __name__=="__main__":
     with requests.Session() as session:
         snapshot=collect_quotes(session)
     Path(os.getenv("US_MARKET_SNAPSHOT","market-snapshot.json")).write_text(json.dumps(snapshot,ensure_ascii=True,separators=(",",":"),allow_nan=False))
     print("US_MARKET_SESSION="+snapshot["as_of"]+" US_MARKET_QUOTES="+str(len(snapshot["records"]))+" US_SPLIT_CHECKED="+str(snapshot["split_checked"]))
+
