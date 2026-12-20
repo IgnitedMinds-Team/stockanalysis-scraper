@@ -1,0 +1,75 @@
+name: US Stocks - Valuation Recovery Audit
+on:
+  workflow_dispatch:
+    inputs:
+      app_ref:
+        type: string
+        default: a17906e291ab3da52866352edcf09938f2063b98
+        description: Candidate application commit
+      baseline_app_ref:
+        type: string
+        default: main
+      before_data_ref:
+        type: string
+        default: f09d96a91c1b27e3ff8e652eccff273e60842391
+      after_data_ref:
+        type: string
+        default: 3809d86b882584760075011ff735c0faa13e5e97
+permissions:
+  contents: read
+jobs:
+  audit:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    environment: us-private-regression
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: IgnitedMinds-Team/stockanalysis
+          ref: ${{ inputs.baseline_app_ref }}
+          token: ${{ secrets.US_APP_READ_TOKEN }}
+          persist-credentials: false
+          path: baseline-app
+      - uses: actions/checkout@v4
+        with:
+          repository: IgnitedMinds-Team/stockanalysis
+          ref: ${{ inputs.app_ref }}
+          token: ${{ secrets.US_APP_READ_TOKEN }}
+          persist-credentials: false
+          path: candidate-app
+      - uses: actions/checkout@v4
+        with:
+          repository: IgnitedMinds-Team/stockanalysis
+          ref: ${{ inputs.before_data_ref }}
+          token: ${{ secrets.US_APP_READ_TOKEN }}
+          persist-credentials: false
+          sparse-checkout: us-data/v1
+          sparse-checkout-cone-mode: false
+          path: before-data
+      - uses: actions/checkout@v4
+        with:
+          repository: IgnitedMinds-Team/stockanalysis
+          ref: ${{ inputs.after_data_ref }}
+          token: ${{ secrets.US_APP_READ_TOKEN }}
+          persist-credentials: false
+          sparse-checkout: us-data/v1
+          sparse-checkout-cone-mode: false
+          path: after-data
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Audit aggregate share and valuation changes (read only)
+        shell: bash
+        run: |
+          if ! node --max-old-space-size=6144 us_stocks/valuation_recovery_audit.mjs baseline-app candidate-app before-data/us-data/v1 after-data/us-data/v1 > "$RUNNER_TEMP/valuation-audit.log" 2>&1; then
+            echo "::error::Valuation audit failed; private source and logs withheld."
+            exit 1
+          fi
+          grep -E '^\{"exchange":"(NYSE|NASDAQ|All)","quoteDate":' "$RUNNER_TEMP/valuation-audit.log"
+      - name: Remove private files
+        if: always()
+        run: rm -rf baseline-app candidate-app before-data after-data "$RUNNER_TEMP/valuation-audit.log"
