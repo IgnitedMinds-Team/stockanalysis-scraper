@@ -3,6 +3,7 @@ on:
   push:
     branches:
       - feature/independent-watchlist-engine
+      - main
   workflow_dispatch:
 permissions:
   contents: read
@@ -14,7 +15,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: IgnitedMinds-Team/stockanalysis
-          ref: 02444cbd309119f62055cf73893d05e3e7e797e0
+          ref: ${{ github.ref == 'refs/heads/main' && 'main' || 'fa4f302e1571d412dbc38dd26bf3e1337690c708' }}
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           persist-credentials: false
       - uses: actions/setup-node@v4
@@ -28,6 +29,8 @@ jobs:
         run: node --test scripts/test-watchlist.mjs
       - name: Website and Excel read-back
         run: node scripts/test-watchlist-browser.mjs
+      - name: Latest US export compatibility regression
+        run: node --test us-stocks/excel.test.js us-stocks/export.test.js
       - name: Consolidated PPA regression
         run: |
           umask 077
