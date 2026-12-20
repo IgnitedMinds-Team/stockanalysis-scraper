@@ -1,0 +1,173 @@
+name: US Stocks - Valuation Recovery Regression and Audit
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  collector:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ae8fec30d77b4df0da758178836ef62a7d438eec
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r us_stocks/requirements.txt
+      - run: python -m unittest discover -s us_stocks -p 'test_*.py'
+  application:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    environment: us-private-regression
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Require scoped private repository read access
+        env:
+          APP_READ_TOKEN: ${{ secrets.US_APP_READ_TOKEN }}
+        run: |
+          if [ -z "$APP_READ_TOKEN" ]; then
+            echo "::error::Configure US_APP_READ_TOKEN with read-only access to the private stockanalysis repository."
+            exit 1
+          fi
+      - uses: actions/checkout@v4
+        with:
+          repository: IgnitedMinds-Team/stockanalysis
+          ref: 2282691b7bc661b2a4db46df3f7cdcc8aeeeab61
+          token: ${{ secrets.US_APP_READ_TOKEN }}
+          persist-credentials: false
+          path: private-app
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Run application regression without publishing private source or logs
+        working-directory: private-app
+        shell: bash
+        run: |
+          if node --test us-stocks/regression.test.js us-stocks/sec-ingestion.test.js us-stocks/sec-screening.test.js us-stocks/combined-financial-recovery.test.js us-stocks/financial-consistency-v2.test.js us-stocks/market.test.js us-stocks/paged-screen.test.js > "$RUNNER_TEMP/us-regression.log" 2>&1; then
+            echo "Application regression passed."
+          else
+            echo "::error::Application regression failed; inspect privately."
+            exit 1
+          fi
+      - name: Run isolated GitHub storage regression tests
+        working-directory: private-app
+        shell: bash
+        run: |
+          if node --test us-stocks/github-store.test.js > "$RUNNER_TEMP/us-storage.log" 2>&1; then
+            echo "GitHub storage regression passed."
+          else
+            echo "::error::GitHub storage regression failed."
+            grep -E '^# (tests|pass|fail|cancelled|skipped|todo) [0-9]+$' "$RUNNER_TEMP/us-storage.log" || true
+            exit 1
+          fi
+      - name: Check direct storage bridge syntax and fail-closed behavior
+        working-directory: private-app
+        shell: bash
+        run: |
+          node --check us-stocks/collector-bridge.js
+          if printf '{"records":[]}' | env -u US_GITHUB_DATA_TOKEN node us-stocks/collector-bridge.js > "$RUNNER_TEMP/us-bridge.log" 2>&1; then
+            echo "::error::Bridge unexpectedly accepted missing credentials."
+            exit 1
+          fi
+          echo "Direct bridge syntax and credential guard passed."
+      - name: Run Excel workbook generation and read-back tests
+        working-directory: private-app
+        shell: bash
+        run: |
+          set -e
+          npm install --prefix "$RUNNER_TEMP/us-excel-deps" --no-audit --no-fund --ignore-scripts exceljs@4.4.0
+          export US_EXCELJS_PATH="$RUNNER_TEMP/us-excel-deps/node_modules/exceljs"
+          if node --test us-stocks/export.test.js > "$RUNNER_TEMP/us-excel.log" 2>&1; then
+            echo "Excel generation and read-back passed."
+          else
+            echo "::error::Excel regression failed."
+            grep -E '^# (tests|pass|fail|cancelled|skipped|todo) [0-9]+$' "$RUNNER_TEMP/us-excel.log" || true
+            exit 1
+          fi
+      - name: Run isolated Chromium browser smoke tests
+        working-directory: private-app
+        shell: bash
+        run: |
+          set -e
+          npm install --prefix "$RUNNER_TEMP/us-browser-deps" --no-audit --no-fund --ignore-scripts playwright@1.58.2
+          export US_PLAYWRIGHT_PATH="$RUNNER_TEMP/us-browser-deps/node_modules/playwright"
+          "$RUNNER_TEMP/us-browser-deps/node_modules/.bin/playwright" install --with-deps chromium
+          if node us-stocks/browser.test.js > "$RUNNER_TEMP/us-browser.log" 2>&1; then
+            echo "Browser smoke tests passed."
+          else
+            echo "::error::Browser regression failed."
+            grep -E '^BROWSER_STAGE=[a-z-]+$' "$RUNNER_TEMP/us-browser.log" || true
+            exit 1
+          fi
+      - name: Validate PPA Phase 23 compatibility
+        working-directory: private-app
+        run: node scripts/test-ppa-phase23.mjs
+      - name: Validate PPA Phase 25 compatibility
+        working-directory: private-app
+        run: node scripts/test-ppa-phase25.mjs
+      - name: Remove private checkout and test output
+        if: always()
+        run: rm -rf private-app "$RUNNER_TEMP/us-regression.log" "$RUNNER_TEMP/us-storage.log" "$RUNNER_TEMP/us-bridge.log" "$RUNNER_TEMP/us-excel.log" "$RUNNER_TEMP/us-excel-deps" "$RUNNER_TEMP/us-browser.log" "$RUNNER_TEMP/us-browser-deps"
+  audit:
+    needs: [collector, application]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    environment: us-private-regression
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ae8fec30d77b4df0da758178836ef62a7d438eec
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: IgnitedMinds-Team/stockanalysis
+          ref: 7131558d385eb60f9e49ee8a4345e464f21a1331
+          token: ${{ secrets.US_APP_READ_TOKEN }}
+          persist-credentials: false
+          path: baseline-app
+      - uses: actions/checkout@v4
+        with:
+          repository: IgnitedMinds-Team/stockanalysis
+          ref: 2282691b7bc661b2a4db46df3f7cdcc8aeeeab61
+          token: ${{ secrets.US_APP_READ_TOKEN }}
+          persist-credentials: false
+          path: candidate-app
+      - uses: actions/checkout@v4
+        with:
+          repository: IgnitedMinds-Team/stockanalysis
+          ref: f09d96a91c1b27e3ff8e652eccff273e60842391
+          token: ${{ secrets.US_APP_READ_TOKEN }}
+          persist-credentials: false
+          sparse-checkout: us-data/v1
+          sparse-checkout-cone-mode: false
+          path: before-data
+      - uses: actions/checkout@v4
+        with:
+          repository: IgnitedMinds-Team/stockanalysis
+          ref: 3809d86b882584760075011ff735c0faa13e5e97
+          token: ${{ secrets.US_APP_READ_TOKEN }}
+          persist-credentials: false
+          sparse-checkout: us-data/v1
+          sparse-checkout-cone-mode: false
+          path: after-data
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Audit aggregate share and valuation changes (read only)
+        shell: bash
+        run: |
+          if ! node --max-old-space-size=6144 us_stocks/valuation_recovery_audit.mjs baseline-app candidate-app before-data/us-data/v1 after-data/us-data/v1 > "$RUNNER_TEMP/valuation-audit.log" 2>&1; then
+            echo "::error::Valuation audit failed; private source and logs withheld."
+            exit 1
+          fi
+          grep -E '^\{"exchange":"(NYSE|NASDAQ|All)","quoteDate":' "$RUNNER_TEMP/valuation-audit.log"
+      - name: Remove private files
+        if: always()
+        run: rm -rf baseline-app candidate-app before-data after-data "$RUNNER_TEMP/valuation-audit.log"
