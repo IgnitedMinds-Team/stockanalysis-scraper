@@ -20,8 +20,12 @@ on:
       offset:
         type: number
         default: 0
+      data_ref:
+        description: Pin the data commit SHA to resume against the same target list
+        type: string
+        default: us-stock-data
       collection_id:
-        description: 'New unique ID for each coverage snapshot; do not reuse'
+        description: 'Reuse only with the same pinned data_ref and batch plan'
         type: string
         required: true
 permissions:
@@ -39,6 +43,7 @@ jobs:
       US_COLLECTOR_BRIDGE: ${{ github.workspace }}/private-app/us-stocks/collector-bridge.js
       US_UNIVERSE_PATH: ${{ github.workspace }}/private-data/us-data/v1/universe.xlsx
       US_DATA_PROVIDER: sec
+      US_FULL_ENRICHMENT: '1'
       US_COVERAGE_ROOT: ${{ github.workspace }}/private-data/us-data/v1
       SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
       EXCHANGE: ${{ inputs.exchange }}
@@ -52,7 +57,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Require full financial refresh
-        run: 'test "$EXCHANGE" = All && test "$MODE" = full'
+        run: 'test "$MODE" = full && [[ "$EXCHANGE" =~ ^(All|NYSE|NASDAQ)$ ]]'
       - name: Validate collection ID
         shell: bash
         run: '[[ "$COLLECTION_ID" =~ ^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$ ]]'
@@ -66,7 +71,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: IgnitedMinds-Team/stockanalysis
-          ref: us-stock-data
+          ref: ${{ inputs.data_ref }}
           token: ${{ secrets.US_APP_READ_TOKEN }}
           persist-credentials: false
           sparse-checkout: us-data/v1
