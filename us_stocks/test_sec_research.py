@@ -41,3 +41,12 @@ class Research(unittest.TestCase):
         _,items=parse_document(doc,{**self.f,"form":"10-Q"},True)
         self.assertEqual(set(items),{"investments","news","sentiment"})
         self.assertNotIn("verified",items["sentiment"][0])
+    def test_explicit_annual_statement_and_date(self):
+        annual={**self.f,"form":"10-K"}
+        doc="<p>As of February 12, 2026, institutional investors held 63.2% of our outstanding common shares.</p>"
+        o,_=parse_document(doc,annual,True)
+        self.assertEqual(o["institutional_holding"]["ownership_as_of"],"2026-02-12")
+        self.assertEqual(o["institutional_holding"]["value"],63.2)
+        self.assertFalse(parse_document(doc,annual,False)[0])
+        self.assertFalse(parse_document(doc.replace("February 12","April 12"),annual,True)[0])
+        self.assertFalse(parse_document("<tr><td>All institutional investors</td><td>40%</td></tr>",annual,True)[0])
