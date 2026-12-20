@@ -2,6 +2,14 @@
 from precision import collect_precision
 from sec_research import collect as collect_research
 from cover_shares import recover_cover
+from datetime import date
+import os
+from functools import lru_cache
+from recovery import quote_index
+
+@lru_cache(maxsize=2)
+def pinned_quotes(root, day):
+    return quote_index(root, day)
 
 
 def enrich(edgar, row, evidence):
@@ -25,9 +33,16 @@ def enrich(edgar, row, evidence):
         print('US_ENRICHMENT=research_unavailable',flush=True)
     if evidence.get("issuer_market_evidence",{}).get("single_listed_security"):
         try:
-            recovered=recover_cover(edgar,evidence,edgar.last_submissions)
+            quote_date=date.fromisoformat(os.environ['US_COVERAGE_AS_OF']) if os.getenv('US_COVERAGE_SCOPE')=='shares' else None
+            quotes=pinned_quotes(os.environ['US_COVERAGE_ROOT'],quote_date) if quote_date and os.getenv('US_COVERAGE_ROOT') else None
+            quote=quotes.get((row['exchange'],row['ticker'])) if quotes is not None else None
+            recovered=recover_cover(edgar,evidence,edgar.last_submissions,quote_date,quote)
             if recovered:
-                evidence["issuer_market_evidence"]["shares_outstanding"]=recovered
+                market=evidence["issuer_market_evidence"]
+                market.setdefault("share_observations",[]).append(recovered)
+                prior=market.get("shares_outstanding")
+                if not prior or (recovered["end"],recovered["filed"])>(prior.get("end",""),prior.get("filed","")):
+                    market["shares_outstanding"]=recovered
         except Exception:
             print("US_ENRICHMENT=cover_shares_unavailable",flush=True)
     return evidence
