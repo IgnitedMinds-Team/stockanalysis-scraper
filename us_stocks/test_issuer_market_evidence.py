@@ -19,3 +19,10 @@ class IssuerMarketEvidenceTest(unittest.TestCase):
         body["facts"]["dei"]={"EntityCommonStockSharesOutstanding":{"units":{"shares":[x,dict(x,val=200)]}}}
         self.assertNotIn("shares_outstanding",issuer_market_evidence(body))
         self.assertTrue(issuer_market_evidence(body)["shares_ambiguous"])
+
+    def test_retains_earlier_observations(self):
+        earlier={"val":100,"end":"2026-09-30","filed":"2026-10-25","form":"10-Q","accn":"0000000001-26-000001"}
+        later=dict(earlier,val=110,end="2026-11-30",filed="2026-12-01")
+        result=issuer_market_evidence({"facts":{"dei":{"EntityCommonStockSharesOutstanding":{"units":{"shares":[earlier,later]}}}}})
+        self.assertEqual(result["shares_outstanding"]["value"],110)
+        self.assertEqual([x["value"] for x in result["share_observations"]],[110,100])
