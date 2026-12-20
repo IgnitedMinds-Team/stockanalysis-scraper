@@ -33,3 +33,16 @@ class CoverageRefresh(unittest.TestCase):
             data["secEvidence"]["issuer_is_fund"]=True
             p.write_text(json.dumps(data))
             self.assertEqual(coverage_rows([row],root),[])
+
+    def test_share_scope_only_missing_single_security(self):
+        import os
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);rows=[dict(exchange="NYSE",ticker=t) for t in ("STALE","GOOD","MULTI","AMB")]
+            for row in rows:
+                t=row["ticker"];p=root/"records"/"NYSE"/(t.encode().hex()+".json")
+                p.parent.mkdir(parents=True,exist_ok=True)
+                evidence={"single_listed_security":t!="MULTI","shares_ambiguous":t=="AMB","shares_outstanding":{"end":"2026-09-30" if t=="GOOD" else "2025-01-01","filed":"2026-10-25","value":100}}
+                p.write_text(json.dumps(dict(identity=row,identityVerified=True,lastIdentityStatus="ok",secEvidence={"issuer_market_evidence":evidence})))
+            with patch.dict(os.environ,{"US_COVERAGE_SCOPE":"shares","US_COVERAGE_AS_OF":"2026-12-18"}):
+                self.assertEqual(coverage_rows(rows,root),[rows[0]])

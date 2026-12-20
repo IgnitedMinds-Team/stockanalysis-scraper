@@ -1,7 +1,18 @@
 name: US Stocks - Financial Coverage Refresh
 on:
+  push:
+    branches: [main]
+    paths: ['.github/us-collection-dispatch/20261220-targeted-shares.txt']
   workflow_dispatch:
     inputs:
+      scope:
+        type: choice
+        options: [financial, shares]
+        default: financial
+      as_of:
+        description: Required YYYY-MM-DD quote date when scope is shares
+        type: string
+        required: false
       exchange:
         type: choice
         options: [All, NASDAQ, NYSE]
@@ -44,14 +55,16 @@ jobs:
       US_UNIVERSE_PATH: ${{ github.workspace }}/private-data/us-data/v1/universe.xlsx
       US_DATA_PROVIDER: sec
       US_FULL_ENRICHMENT: '1'
+      US_COVERAGE_SCOPE: ${{ inputs.scope || 'shares' }}
+      US_COVERAGE_AS_OF: ${{ inputs.as_of || '2026-12-18' }}
       US_COVERAGE_ROOT: ${{ github.workspace }}/private-data/us-data/v1
       SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
-      EXCHANGE: ${{ inputs.exchange }}
-      MODE: ${{ inputs.mode }}
-      BATCH_SIZE: ${{ inputs.batch_size }}
-      BATCH_COUNT: ${{ inputs.batch_count || 1 }}
-      OFFSET: ${{ inputs.offset }}
-      COLLECTION_ID: ${{ inputs.collection_id }}
+      EXCHANGE: ${{ inputs.exchange || 'All' }}
+      MODE: ${{ inputs.mode || 'full' }}
+      BATCH_SIZE: ${{ inputs.batch_size || 200 }}
+      BATCH_COUNT: ${{ inputs.batch_count || 5 }}
+      OFFSET: ${{ inputs.offset || 0 }}
+      COLLECTION_ID: ${{ inputs.collection_id || 'us-cover-shares-20261220' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -71,7 +84,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: IgnitedMinds-Team/stockanalysis
-          ref: ${{ inputs.data_ref }}
+          ref: ${{ inputs.data_ref || 'f9dbcf1b255e774219cf65983f2885223e2979cc' }}
           token: ${{ secrets.US_APP_READ_TOKEN }}
           persist-credentials: false
           sparse-checkout: us-data/v1

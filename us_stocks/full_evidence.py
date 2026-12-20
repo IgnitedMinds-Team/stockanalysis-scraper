@@ -1,6 +1,7 @@
 """Reuse verified SEC precision and filing parsers during dedicated full collection."""
 from precision import collect_precision
 from sec_research import collect as collect_research
+from cover_shares import recover_cover
 
 
 def enrich(edgar, row, evidence):
@@ -22,4 +23,11 @@ def enrich(edgar, row, evidence):
         evidence['sec_research']=collect_research(edgar,cik,row['ticker'],row['exchange'],evidence.get('issuer_market_evidence',{}).get('single_listed_security',False),sub=edgar.last_submissions)
     except Exception:
         print('US_ENRICHMENT=research_unavailable',flush=True)
+    if evidence.get("issuer_market_evidence",{}).get("single_listed_security"):
+        try:
+            recovered=recover_cover(edgar,evidence,edgar.last_submissions)
+            if recovered:
+                evidence["issuer_market_evidence"]["shares_outstanding"]=recovered
+        except Exception:
+            print("US_ENRICHMENT=cover_shares_unavailable",flush=True)
     return evidence
