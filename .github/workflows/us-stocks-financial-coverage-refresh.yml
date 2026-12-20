@@ -55,8 +55,6 @@ jobs:
       US_UNIVERSE_PATH: ${{ github.workspace }}/private-data/us-data/v1/universe.xlsx
       US_DATA_PROVIDER: sec
       US_FULL_ENRICHMENT: '1'
-      US_COVERAGE_SCOPE: ${{ inputs.scope || 'shares' }}
-      US_COVERAGE_AS_OF: ${{ inputs.as_of || '2026-12-18' }}
       US_COVERAGE_ROOT: ${{ github.workspace }}/private-data/us-data/v1
       SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
       EXCHANGE: ${{ inputs.exchange || 'All' }}
@@ -100,6 +98,8 @@ jobs:
       - run: python -m unittest discover -s us_stocks -p 'test_*.py'
       - name: Collect and publish privately
         env:
+          US_COVERAGE_SCOPE: ${{ inputs.scope || 'shares' }}
+          US_COVERAGE_AS_OF: ${{ inputs.as_of || '2026-12-18' }}
           US_GITHUB_DATA_TOKEN: ${{ secrets.US_GITHUB_DATA_TOKEN }}
           US_CHECKPOINT_PATH: ${{ runner.temp }}/us-checkpoint.json
         run: |
