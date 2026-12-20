@@ -1,8 +1,5 @@
-name: US Screener - NASDAQ Full Collection
+name: US Screener - NASDAQ Full Data Refresh
 on:
-  push:
-    branches: [main]
-    paths: ['.github/us-collection-dispatch/20261219-production-refresh.txt']
   workflow_dispatch:
     inputs:
       collection_id:
