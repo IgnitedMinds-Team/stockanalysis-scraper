@@ -4,6 +4,7 @@ from datetime import date,timedelta
 from decimal import Decimal,InvalidOperation
 from html.parser import HTMLParser
 from sec_research import filings
+from recovery import valid_share, select_share
 
 class Cover(HTMLParser):
     def __init__(self):
@@ -69,19 +70,15 @@ def cover_shares(html,filing,cik,now=None):
     latest=max(x["end"] for x in candidates);recent=[x for x in candidates if x["end"]==latest]
     return recent[0] if len({x["value"] for x in recent})==1 else None
 
-def recover_cover(edgar,evidence,sub,now=None):
+def recover_cover(edgar,evidence,sub,now=None,quote=None):
     now=now or date.today();m=evidence.get("issuer_market_evidence") or {}
     if not m.get("single_listed_security") or m.get("shares_ambiguous"):return None
-    for key in ("shares_outstanding","balance_sheet_shares"):
-        try:
-            x=m.get(key) or {};end=date.fromisoformat(x["end"])
-            if now-timedelta(days=120)<=end<=now:return None
-        except (KeyError,ValueError,TypeError):pass
+    if select_share(m,now,quote):return None
     cik=evidence["cik"]
     docs=[f for f in filings(sub,cik,now) if f["form"] in {"10-K","10-K/A","10-Q","20-F","40-F"} and date.fromisoformat(f["filed"])>=now-timedelta(days=120)][:3]
     for f in docs:
         try:
             result=cover_shares(edgar.get_document(f["source"]),f,cik,now)
-            if result:return result
+            if result and valid_share(result,now,quote):return result
         except Exception:continue
     return None
