@@ -119,6 +119,9 @@ jobs:
       - name: Validate PPA Phase 23 compatibility
         working-directory: private-app
         run: node scripts/test-ppa-phase23.mjs
+      - name: Validate PPA Phase 25 compatibility
+        working-directory: private-app
+        run: node scripts/test-ppa-phase25.mjs
       - name: Read-only full database and paged screening audit
         if: inputs.production_audit || contains(github.event.head_commit.message, 'US post-collection candidate')
         env:
