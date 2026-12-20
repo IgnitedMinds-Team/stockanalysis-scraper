@@ -14,7 +14,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: IgnitedMinds-Team/stockanalysis
-          ref: ed5906f36cbf6e97c57d5bf6443fce9e100ef51b
+          ref: 3916c0baa83868f23a271f826bc6cabbf104d2e6
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
@@ -33,7 +33,7 @@ jobs:
             else
               echo "FAIL $(basename "$test")" | tee -a "$GITHUB_STEP_SUMMARY"
               case "$(basename "$test")" in
-                test-portfolio-browser.mjs|test-ppa-release.mjs) cat /tmp/ppa-test.log ;;
+                test-portfolio-browser.mjs|test-ppa-release.mjs|test-ppa-experimental-export.mjs|test-ppa-commercial-excel.mjs) cat /tmp/ppa-test.log ;;
                 *) grep -E '^not ok [0-9]+' /tmp/ppa-test.log | sed -E 's/^(not ok [0-9]+).*/\1/' || true ;;
               esac
               failed=1
@@ -52,7 +52,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: IgnitedMinds-Team/stockanalysis
-          ref: ed5906f36cbf6e97c57d5bf6443fce9e100ef51b
+          ref: 3916c0baa83868f23a271f826bc6cabbf104d2e6
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
