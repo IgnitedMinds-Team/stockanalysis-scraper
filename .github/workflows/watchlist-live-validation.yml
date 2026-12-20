@@ -1,0 +1,110 @@
+name: Watchlist — Isolated Live Validation
+on:
+  push:
+    branches:
+      - feature/independent-watchlist-engine
+    paths:
+      - '.github/workflows/watchlist-live-validation.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: watchlist-isolated-validation
+  cancel-in-progress: false
+jobs:
+  validation:
+    if: github.ref == 'refs/heads/feature/independent-watchlist-engine'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: scraper
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: IgnitedMinds-Team/stockanalysis
+          ref: ed22f46f05a2d5c1f4d3abdbf2157a9a8a72ba1a
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          path: app
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Choose latest completed weekday and private scratch
+        run: |
+          python - <<'PY'
+          import datetime, os, uuid, tempfile
+          from zoneinfo import ZoneInfo
+          now=datetime.datetime.now(ZoneInfo('Asia/Kolkata'))
+          session=now.date()
+          if now.time()<datetime.time(16):session-=datetime.timedelta(days=1)
+          while session.weekday()>=5:session-=datetime.timedelta(days=1)
+          path=tempfile.mkdtemp(prefix='watchlist-validation-',dir=os.environ['RUNNER_TEMP'])
+          os.chmod(path,0o700)
+          with open(os.environ['GITHUB_ENV'],'a') as f:
+              f.write('VALIDATION_DIR='+path+'\nREQUEST_ID='+str(uuid.uuid4())+'\nVALIDATION_SESSION='+session.isoformat()+'\n')
+          print('Latest completed weekday selected:',session)
+          PY
+      - name: Install test dependencies and Chromium
+        working-directory: app
+        run: |
+          npm install --no-save --package-lock=false exceljs@4.4.0 playwright@1.58.2
+          npx playwright install --with-deps chromium
+          python -m pip install playwright
+          python -m playwright install chromium
+      - name: Resolve all 95 rows to verified stock identities
+        working-directory: app
+        run: |
+          umask 077
+          node scripts/run-watchlist.mjs prepare "$VALIDATION_DIR" "$REQUEST_ID" "$VALIDATION_SESSION" >"$VALIDATION_DIR/prepare.log" 2>&1 || { echo "Identity mapping failed; private logs withheld"; exit 1; }
+          python - <<'PY'
+          import json,os
+          from pathlib import Path
+          request=json.loads((Path(os.environ['VALIDATION_DIR'])/'data/watchlist-requests'/(os.environ['REQUEST_ID']+'.json')).read_text())
+          n=len(request['companies'])
+          print('Distinct security identities:',n,'/ 93')
+          assert n==93
+          PY
+      - name: Collect authenticated financials without publishing progress
+        env:
+          SCREENER_PLAYWRIGHT_STATE_B64: ${{ secrets.SCREENER_PLAYWRIGHT_STATE_B64 }}
+          SCREENER_AUTOMATION_AUTHORIZED: ${{ vars.SCREENER_AUTOMATION_AUTHORIZED }}
+        run: |
+          umask 077
+          unset PRIVATE_REPO_TOKEN
+          python scraper/scripts/refresh-watchlist-financials.py "$VALIDATION_DIR" >"$VALIDATION_DIR/premium.log" 2>&1 || { echo "Authenticated financial refresh did not complete; private logs withheld"; exit 1; }
+          python - <<'PY'
+          import json,os,collections
+          from pathlib import Path
+          p=Path(os.environ['VALIDATION_DIR'])/'data/watchlist-results'/(os.environ['REQUEST_ID']+'.json')
+          r=json.loads(p.read_text())['records']
+          print('Financial retrieval status counts:',dict(collections.Counter(x['status'] for x in r)))
+          assert len(r)==93
+          PY
+      - name: Run real Watchlist financial and technical analysis
+        working-directory: app
+        run: |
+          umask 077
+          node scripts/run-watchlist.mjs analyze "$VALIDATION_DIR" "$REQUEST_ID" "$VALIDATION_SESSION" >"$VALIDATION_DIR/analyze.log" 2>&1 || { echo "Live analysis did not produce an exact-session report; private logs withheld"; exit 1; }
+          echo "Validation-only analysis produced a report for $VALIDATION_SESSION"
+      - name: Verify actual website and Excel output for all 95 rows
+        working-directory: app
+        run: |
+          node scripts/test-watchlist-browser.mjs "$VALIDATION_DIR/data/watchlist/latest.json" >"$VALIDATION_DIR/readback.log" 2>&1 || { echo "Live website or Excel read-back failed; private logs withheld"; exit 1; }
+          echo "95-row live report website and Excel read-back passed"
+      - name: Coverage and original-note integrity gate
+        working-directory: app
+        if: always() && env.VALIDATION_DIR != ''
+        run: |
+          test -f "$VALIDATION_DIR/data/watchlist/latest.json" || { echo "No live report to verify"; exit 1; }
+          node scripts/verify-watchlist-live.mjs "$VALIDATION_DIR/data/watchlist/latest.json" "$VALIDATION_DIR/data/watchlist-requests/$REQUEST_ID.json" "$VALIDATION_DIR/data/watchlist-results/$REQUEST_ID.json" "$VALIDATION_SESSION" >"$VALIDATION_DIR/check.log" 2>&1 && status=0 || status=$?
+          if [ "$status" -eq 0 ] || [ "$status" -eq 2 ]; then cat "$VALIDATION_DIR/check.log"; else echo "Integrity gate failed; private logs withheld"; fi
+          exit "$status"
+      - name: Remove private validation files
+        if: always()
+        run: |
+          if [ -n "${VALIDATION_DIR:-}" ] && [[ "$VALIDATION_DIR" == "$RUNNER_TEMP"/watchlist-validation-* ]]; then rm -rf -- "$VALIDATION_DIR"; fi
