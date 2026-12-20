@@ -36,7 +36,7 @@ function evaluate(data,engine){
  return new Map(engine.api.buildRows([...data.records.values()],now,data.quotes).map(r=>[key(r),r]));
 }
 function coverage(rows,exchange){
- const result={total:0,missingCap:{},shareReasons:{}};
+ const result={total:0,missingCap:{},shareReasons:{},securityReasons:{}};
  for(const r of rows.values()){
   if(exchange!=='All'&&r.exchange!==exchange)continue;
   result.total++;
@@ -44,6 +44,7 @@ function coverage(rows,exchange){
   if(!positive(r.market_cap)){
    increment(result.missingCap,r.cap_recovery_reason||r.market_recovery_reason||'unknown');
    if(r.share_evidence_recovery_reason)increment(result.shareReasons,r.share_evidence_recovery_reason);
+   if(r.security_recovery_reason)increment(result.securityReasons,r.security_recovery_reason);
   }
  }
  return result;
