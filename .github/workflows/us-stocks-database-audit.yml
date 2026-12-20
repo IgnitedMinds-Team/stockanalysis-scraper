@@ -1,6 +1,14 @@
 name: US Stocks - Database Completeness Audit
 on:
   workflow_dispatch:
+    inputs:
+      identity_review:
+        type: boolean
+        default: false
+        description: Classify unresolved listings against public exchange directories and SEC
+  push:
+    branches: [main]
+    paths: ['.github/us-collection-dispatch/20261220-identity-audit.txt']
 permissions:
   contents: read
 concurrency:
@@ -9,7 +17,7 @@ concurrency:
 jobs:
   audit:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 90
     environment: us-private-collection
     steps:
       - uses: actions/checkout@v4
@@ -29,6 +37,11 @@ jobs:
       - run: pip install -r us_stocks/requirements.txt
       - name: Audit aggregate coverage
         run: python us_stocks/audit.py private-data/us-data/v1
+      - name: Read-only identity reconciliation
+        if: inputs.identity_review || github.event_name == 'push'
+        env:
+          SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
+        run: python us_stocks/identity_review.py private-data/us-data/v1
       - name: Remove private files
         if: always()
         run: rm -rf private-data

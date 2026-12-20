@@ -17,8 +17,20 @@ def recovery_rows(rows, root):
             selected.append(row)
     return selected
 
+def _fact_count(periods, aliases):
+    """Count distinct reported periods, accepting verified basic OR diluted EPS."""
+    import math
+    return sum(any(isinstance(row.get(k),dict) and isinstance(row[k].get("value"),(int,float))
+                   and not isinstance(row[k]["value"],bool) and math.isfinite(row[k]["value"])
+                   for k in aliases) for row in (periods or {}).values())
+
 def coverage_rows(rows, root):
-    """Select verified issuers with incomplete core annual or quarterly facts."""
+    """Select only verified issuers with missing recoverable financial evidence.
+
+    Prefer coherent reporting-currency histories; do not mark a valid diluted
+    EPS series as missing merely because basic EPS was not reported. Funds
+    require a different model and are left for sector-specific review.
+    """
     selected=[]
     for row in rows:
         p=Path(root)/"records"/row["exchange"]/(row["ticker"].encode().hex()+".json")
@@ -28,6 +40,10 @@ def coverage_rows(rows, root):
             raise ValueError("Record identity mismatch")
         if not r.get("identityVerified") or r.get("lastIdentityStatus")!="ok": continue
         sec=r.get("secEvidence") or {}
-        if any(sum(isinstance(v.get(field),dict) and isinstance(v[field].get("value"),(int,float)) and not isinstance(v[field]["value"],bool) for v in (sec.get(period) or {}).values())<2 for period in ("annual","quarterly") for field in ("Total Revenue","Net Income","Basic EPS","Operating Cash Flow","Total Assets")):
+        if sec.get("issuer_is_fund"): continue
+        currencies=[sec,*list((sec.get("native_financial_evidence") or {}).values())]
+        fields=(("Total Revenue",),("Net Income",),("Diluted EPS","Basic EPS"),("Operating Cash Flow",),("Total Assets",))
+        complete=any(all(_fact_count(c.get(period),aliases)>=2 for period in ("annual","quarterly") for aliases in fields) for c in currencies)
+        if not complete:
             selected.append(row)
     return selected
