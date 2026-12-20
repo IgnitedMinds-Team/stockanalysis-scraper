@@ -1,4 +1,6 @@
 import json
+import os
+from datetime import date,timedelta
 from pathlib import Path
 
 def recovery_rows(rows, root):
@@ -41,6 +43,19 @@ def coverage_rows(rows, root):
         if not r.get("identityVerified") or r.get("lastIdentityStatus")!="ok": continue
         sec=r.get("secEvidence") or {}
         if sec.get("issuer_is_fund"): continue
+        if os.getenv("US_COVERAGE_SCOPE","financial")=="shares":
+            evidence=sec.get("issuer_market_evidence") or {}
+            if not evidence.get("single_listed_security") or evidence.get("shares_ambiguous"): continue
+            as_of=date.fromisoformat(os.environ["US_COVERAGE_AS_OF"])
+            def fresh(key):
+                try:
+                    v=evidence[key]
+                    end=date.fromisoformat(v["end"]);filed=date.fromisoformat(v["filed"])
+                    return as_of-timedelta(days=120)<=end<=filed<=as_of and v["value"]>0
+                except (KeyError,ValueError,TypeError):return False
+            if not any(fresh(k) for k in ("shares_outstanding","balance_sheet_shares")):
+                selected.append(row)
+            continue
         currencies=[sec,*list((sec.get("native_financial_evidence") or {}).values())]
         fields=(("Total Revenue",),("Net Income",),("Diluted EPS","Basic EPS"),("Operating Cash Flow",),("Total Assets",))
         complete=any(all(_fact_count(c.get(period),aliases)>=2 for period in ("annual","quarterly") for aliases in fields) for c in currencies)
