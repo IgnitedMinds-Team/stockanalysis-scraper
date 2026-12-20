@@ -49,7 +49,19 @@ class CoverageRefresh(unittest.TestCase):
             for row in rows:
                 t=row["ticker"];p=root/"records"/"NYSE"/(t.encode().hex()+".json")
                 p.parent.mkdir(parents=True,exist_ok=True)
-                evidence={"single_listed_security":t!="MULTI","shares_ambiguous":t=="AMB","shares_outstanding":{"end":"2026-09-30" if t=="GOOD" else "2025-01-01","filed":"2026-10-25","value":100}}
+                evidence={"single_listed_security":t!="MULTI","shares_ambiguous":t=="AMB","shares_outstanding":{"end":"2026-09-30" if t=="GOOD" else "2025-01-01","filed":"2026-10-25","value":100,"unit":"shares","tag":"EntityCommonStockSharesOutstanding","accession":"0000000001-26-000001"}}
                 p.write_text(json.dumps(dict(identity=row,identityVerified=True,lastIdentityStatus="ok",secEvidence={"issuer_market_evidence":evidence})))
             with patch.dict(os.environ,{"US_COVERAGE_SCOPE":"shares","US_COVERAGE_AS_OF":"2026-12-18"}):
                 self.assertEqual(coverage_rows(rows,root),[rows[0]])
+
+    def test_share_history_at_quote_date(self):
+        from datetime import date
+        from recovery import select_share
+        good={"end":"2026-10-25","filed":"2026-11-05","value":100,"unit":"shares","tag":"EntityCommonStockSharesOutstanding","accession":"0000000001-26-000001"}
+        future=dict(good,end="2026-12-18",filed="2026-12-19",value=200)
+        evidence={"shares_outstanding":future,"share_observations":[good]}
+        quote={"split_checked":True,"split_coverage_start":"2020-01-01","last_split":None}
+        self.assertEqual(select_share(evidence,date(2026,12,18),quote),good)
+        self.assertIsNone(select_share(evidence,date(2026,12,18),dict(quote,last_split="2026-11-01")))
+        evidence["share_observations"].append(dict(good,value=101))
+        self.assertIsNone(select_share(evidence,date(2026,12,18),quote))

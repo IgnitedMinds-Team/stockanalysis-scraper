@@ -342,12 +342,26 @@ def issuer_market_evidence(body):
             except (KeyError,ValueError,TypeError,OverflowError):
                 continue
         if candidates:
-            latest=max((x["end"],x["filed"]) for x in candidates)
-            selected=[x for x in candidates if (x["end"],x["filed"])==latest]
+            # Keep a bounded, point-in-time history instead of discarding the
+            # usable pre-quote observation when a later filing arrives.
+            grouped={}
+            for fact in candidates:
+                grouped.setdefault((fact["end"],fact["filed"]),[]).append(fact)
+            groups=sorted(grouped.items(),reverse=True)
+            selected=groups[0][1]
             if len({x["value"] for x in selected})==1:
                 out[label]=selected[0]
             elif label=="shares_outstanding":
                 out["shares_ambiguous"]=True
+            if unit=="shares":
+                history=out.setdefault("share_observations",[])
+                for _,facts in groups[:24]:
+                    if len({x["value"] for x in facts})==1:
+                        history.append(facts[0])
+                    else:
+                        # Keep conflicting observations so quote-date validation
+                        # cannot silently fall back through a known conflict.
+                        history.extend(list({x["value"]:x for x in facts}.values())[:2])
     # Cover-page share count is preferred; only use an actual outstanding-share
     # balance when the cover-page observation is absent (not conflicting).
     if "shares_outstanding" not in out and not out.get("shares_ambiguous") and "balance_sheet_shares" in out:
