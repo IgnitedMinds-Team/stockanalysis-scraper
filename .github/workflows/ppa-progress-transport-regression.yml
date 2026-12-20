@@ -1,0 +1,67 @@
+name: PPA Progress Transport Regression
+on:
+  workflow_dispatch:
+  push:
+    branches: ['fix/ppa-progress-transport']
+    paths:
+      - '.github/workflows/ppa-progress-transport-regression.yml'
+      - 'scripts/portfolio_progress_transport.py'
+      - 'scripts/test_portfolio_progress_transport.py'
+      - 'scripts/refresh-portfolio-financials.py'
+permissions:
+  contents: read
+jobs:
+  transport:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Test large payload writer and independent progress summaries
+        run: |
+          python scripts/test_portfolio_progress_transport.py
+          python -m py_compile scripts/refresh-portfolio-financials.py scripts/portfolio_progress_transport.py
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: IgnitedMinds-Team/stockanalysis
+          ref: 80589ff93de876e7ca0afa9e758719dd3c8f4ccc
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          path: app
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Install existing regression dependencies
+        working-directory: app
+        run: npm install --no-save --package-lock=false exceljs@4.4.0 playwright@1.58.2
+      - run: npx playwright install --with-deps chromium
+        working-directory: app
+      - name: Test transport, Phase 28, browser and Excel compatibility
+        working-directory: app
+        shell: bash
+        run: |
+          set -uo pipefail
+          failed=0
+          for test in scripts/test-portfolio-*.mjs scripts/test-ppa-*.mjs research/ppa/*.test.mjs; do
+            if node "$test" >/tmp/ppa-test.log 2>&1; then
+              echo "PASS $(basename "$test")" | tee -a "$GITHUB_STEP_SUMMARY"
+            else
+              echo "FAIL $(basename "$test")" | tee -a "$GITHUB_STEP_SUMMARY"
+              case "$(basename "$test")" in
+                test-ppa-progress-transport.mjs|test-ppa-phase28.mjs|test-portfolio-browser.mjs|test-portfolio-isolation.mjs|test-ppa-commercial-excel.mjs) cat /tmp/ppa-test.log ;;
+                *) grep -E '^not ok [0-9]+' /tmp/ppa-test.log | sed -E 's/^(not ok [0-9]+).*/\1/' || true ;;
+              esac
+              failed=1
+            fi
+            rm -f /tmp/ppa-test.log
+          done
+          exit "$failed"
+      - name: Synthetic Excel export read-back
+        working-directory: app
+        env:
+          PPA_SYNTHETIC_PREVIEW: '1'
+        run: node scripts/test-ppa-experimental-export.mjs
