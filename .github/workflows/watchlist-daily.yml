@@ -1,0 +1,106 @@
+name: Watchlist — Daily Analysis
+on:
+  schedule:
+    - cron: '0 11 * * 1-5' # 16:30 IST
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/watchlist-daily.yml'] # seed the report on activation
+permissions:
+  contents: read
+concurrency:
+  group: watchlist-daily
+  cancel-in-progress: false
+jobs:
+  watchlist:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: scraper
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: IgnitedMinds-Team/stockanalysis
+          ref: main
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          path: app
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: IgnitedMinds-Team/stockanalysis
+          ref: portfolio-runtime-data
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          path: private-data
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Validate private runtime and deployment guard
+        run: |
+          python - <<'PY'
+          import json,uuid,os
+          from pathlib import Path
+          cfg=json.loads(Path('private-data/vercel.json').read_text())['git']['deploymentEnabled']
+          assert cfg is False or isinstance(cfg,dict) and cfg.get('portfolio-runtime-data') is False
+          with open(os.environ['GITHUB_ENV'],'a') as f:f.write('REQUEST_ID='+str(uuid.uuid4())+'\n')
+          PY
+      - name: Map 95 rows to verified stock identities
+        working-directory: app
+        run: |
+          umask 077
+          log=$(mktemp)
+          trap 'rm -f "$log"' EXIT
+          node scripts/run-watchlist.mjs prepare "$GITHUB_WORKSPACE/private-data" "$REQUEST_ID" >"$log" 2>&1 || { echo "Identity mapping failed; private logs withheld"; exit 1; }
+      - name: Install authenticated scraper
+        run: |
+          python -m pip install playwright
+          python -m playwright install --with-deps chromium
+      - name: Collect financial evidence
+        env:
+          PRIVATE_REPO_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          SCREENER_PLAYWRIGHT_STATE_B64: ${{ secrets.SCREENER_PLAYWRIGHT_STATE_B64 }}
+          SCREENER_AUTOMATION_AUTHORIZED: ${{ vars.SCREENER_AUTOMATION_AUTHORIZED }}
+        run: |
+          umask 077
+          log=$(mktemp)
+          trap 'rm -f "$log"' EXIT
+          python scraper/scripts/refresh-watchlist-financials.py private-data >"$log" 2>&1 || echo "Premium collection unavailable; validated fallback will be attempted."
+      - name: Analyze and verify conditions
+        working-directory: app
+        run: |
+          rm -f "$GITHUB_WORKSPACE/private-data/data/watchlist/latest.json"
+          umask 077
+          log=$(mktemp)
+          trap 'rm -f "$log"' EXIT
+          node scripts/run-watchlist.mjs analyze "$GITHUB_WORKSPACE/private-data" "$REQUEST_ID" >"$log" 2>&1 || { echo "No verified report published; private logs withheld"; exit 1; }
+      - name: Publish only private watchlist report and dated history
+        working-directory: private-data
+        env:
+          PRIVATE_REPO_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+        run: |
+          set +x
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0=http.https://github.com/.extraheader
+          export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$PRIVATE_REPO_TOKEN" | base64 -w0)"
+          echo "::add-mask::${GIT_CONFIG_VALUE_0#AUTHORIZATION: basic }"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          session=$(python -c 'import json;print(json.load(open("data/watchlist/latest.json"))["session"])')
+          [[ "$session" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]
+          git add -- data/watchlist/latest.json "data/watchlist/history/$session.json"
+          git diff --cached --name-only | grep -vE '^data/watchlist/(latest\.json|history/[0-9]{4}-[0-9]{2}-[0-9]{2}\.json)$' && exit 1 || true
+          git diff --cached --quiet && exit 0
+          git commit -qm "Publish watchlist daily analysis"
+          for attempt in 1 2 3 4 5; do
+            git fetch origin portfolio-runtime-data >/dev/null 2>&1 || exit 1
+            git rebase FETCH_HEAD >/dev/null 2>&1 || { git rebase --abort; exit 1; }
+            if git push origin HEAD:portfolio-runtime-data >/dev/null 2>&1; then echo "Private watchlist report published"; exit 0; fi
+            sleep "$((attempt * 3))"
+          done
+          exit 1
