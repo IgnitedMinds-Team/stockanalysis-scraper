@@ -28,7 +28,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: IgnitedMinds-Team/stockanalysis
-          ref: db140a0178cc70d88765951dac1a9fe70eeeee95
+          ref: 80589ff93de876e7ca0afa9e758719dd3c8f4ccc
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           path: app
           persist-credentials: false
@@ -52,7 +52,7 @@ jobs:
             else
               echo "FAIL $(basename "$test")" | tee -a "$GITHUB_STEP_SUMMARY"
               case "$(basename "$test")" in
-                test-ppa-progress-transport.mjs|test-ppa-phase28.mjs|test-portfolio-browser.mjs|test-ppa-commercial-excel.mjs) cat /tmp/ppa-test.log ;;
+                test-ppa-progress-transport.mjs|test-ppa-phase28.mjs|test-portfolio-browser.mjs|test-portfolio-isolation.mjs|test-ppa-commercial-excel.mjs) cat /tmp/ppa-test.log ;;
                 *) grep -E '^not ok [0-9]+' /tmp/ppa-test.log | sed -E 's/^(not ok [0-9]+).*/\1/' || true ;;
               esac
               failed=1
