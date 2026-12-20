@@ -1,8 +1,15 @@
-import unittest, tempfile, json
+import unittest, tempfile, json, os
+from unittest.mock import patch
 from pathlib import Path
 from recovery import coverage_rows
 
 class CoverageRefresh(unittest.TestCase):
+    def setUp(self):
+        # Financial-scope tests must not inherit the collection job's runtime scope.
+        scope=patch.dict(os.environ,{"US_COVERAGE_SCOPE":"financial"})
+        scope.start()
+        self.addCleanup(scope.stop)
+
     def test_selection(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp)
