@@ -6,9 +6,6 @@ on:
         type: boolean
         default: false
         description: Classify unresolved listings against public exchange directories and SEC
-  push:
-    branches: [main]
-    paths: ['.github/us-collection-dispatch/20261220-identity-audit.txt']
 permissions:
   contents: read
 concurrency:
