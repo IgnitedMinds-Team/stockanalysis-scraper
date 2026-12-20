@@ -24,7 +24,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: IgnitedMinds-Team/stockanalysis
-          ref: ed22f46f05a2d5c1f4d3abdbf2157a9a8a72ba1a
+          ref: 428006a52f99305c0be2c7d1ff6a49fcd408c3e6
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           path: app
           persist-credentials: false
@@ -101,9 +101,36 @@ jobs:
         if: always() && env.VALIDATION_DIR != ''
         run: |
           test -f "$VALIDATION_DIR/data/watchlist/latest.json" || { echo "No live report to verify"; exit 1; }
-          node scripts/verify-watchlist-live.mjs "$VALIDATION_DIR/data/watchlist/latest.json" "$VALIDATION_DIR/data/watchlist-requests/$REQUEST_ID.json" "$VALIDATION_DIR/data/watchlist-results/$REQUEST_ID.json" "$VALIDATION_SESSION" >"$VALIDATION_DIR/check.log" 2>&1 && status=0 || status=$?
+          node scripts/verify-watchlist-live.mjs "$VALIDATION_DIR/data/watchlist/latest.json" "$VALIDATION_DIR/data/watchlist-requests/$REQUEST_ID.json" "$VALIDATION_DIR/data/watchlist-results/$REQUEST_ID.json" "$VALIDATION_SESSION" "$VALIDATION_DIR/diagnostics.json" >"$VALIDATION_DIR/check.log" 2>&1 && status=0 || status=$?
           if [ "$status" -eq 0 ] || [ "$status" -eq 2 ]; then cat "$VALIDATION_DIR/check.log"; else echo "Integrity gate failed; private logs withheld"; fi
           exit "$status"
+      - name: Save restricted diagnostic evidence on private non-deployment branch
+        if: always() && env.VALIDATION_DIR != ''
+        env:
+          DIAGNOSTIC_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+        run: |
+          set +x
+          if [ ! -f "$VALIDATION_DIR/diagnostics.json" ]; then echo "No diagnostic report available"; exit 0; fi
+          python - <<'PY'
+          import json,base64,os,urllib.request
+          from pathlib import Path
+          repo='https://api.github.com/repos/IgnitedMinds-Team/stockanalysis'
+          branch='watchlist-validation-diagnostics'
+          token=os.environ['DIAGNOSTIC_TOKEN']
+          headers={'Authorization':'Bearer '+token,'Accept':'application/vnd.github+json','Content-Type':'application/json','User-Agent':'EquiSightWatchlistValidation'}
+          def request(url,body=None):
+              req=urllib.request.Request(url,headers=headers,data=json.dumps(body).encode() if body else None,method='PUT' if body else 'GET')
+              with urllib.request.urlopen(req,timeout=25) as r:return json.load(r)
+          assert request(repo)['private'] is True
+          cfg=request(repo+'/contents/vercel.json?ref='+branch)
+          assert json.loads(base64.b64decode(cfg['content']))['git']['deploymentEnabled'] is False
+          data=(Path(os.environ['VALIDATION_DIR'])/'diagnostics.json').read_bytes()
+          d=json.loads(data)
+          assert d['validationOnly'] is True and d['summary']['rows']==95
+          filename='watchlist-validation-diagnostics/run-'+os.environ['GITHUB_RUN_ID']+'-attempt-'+os.environ['GITHUB_RUN_ATTEMPT']+'.json'
+          request(repo+'/contents/'+filename,{'message':'Retain isolated watchlist coverage diagnostics','branch':branch,'content':base64.b64encode(data).decode()})
+          print('Restricted diagnostic report retained in private repository; no runtime updates')
+          PY
       - name: Remove private validation files
         if: always()
         run: |
