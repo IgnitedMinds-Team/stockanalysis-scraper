@@ -49,7 +49,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: IgnitedMinds-Team/stockanalysis
-          ref: ${{ inputs.app_ref || (contains(github.event.head_commit.message, 'US post-collection candidate') && '5b6caaab2236a68c268c7b69e1144792abd91848') || 'main' }}
+          ref: ${{ inputs.app_ref || (contains(github.event.head_commit.message, 'US loading skeleton candidate') && '52e9b44a520ae8951e0c749825e343fd4dacb12f') || 'main' }}
           token: ${{ secrets.US_APP_READ_TOKEN }}
           persist-credentials: false
           path: private-app
