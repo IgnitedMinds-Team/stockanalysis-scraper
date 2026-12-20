@@ -56,15 +56,15 @@ def parse_document(html,filing,single_security):
     # One explicit aggregate row and one exact percentage. Never add disclosed
     # large holders or treat 13F coverage as total institutional ownership.
     labels={
-      "insider_holding":re.compile(r"^(?:all\s+)?(?:directors and (?:executive )?officers|(?:executive )?officers and directors)(?:\s+as a group|\s*\(as a group\))(?:\s*\([^)]*\))?$",re.I),
+      "insider_holding":re.compile(r"^(?:all\s+)?(?:directors,? and (?:executive )?officers|(?:executive )?officers and directors|directors and named executive officers)(?:\s+as a group|\s*\(as a group\))(?:\s*\([^)]*\))?$",re.I),
       "institutional_holding":re.compile(r"^(?:total institutional ownership|all institutional investors(?: as a group)?|institutional (?:investors|shareholders|holders) as a group)$",re.I)}
-    if filing["form"]=="DEF 14A" and single_security:
+    if filing["form"] in {"DEF 14A","10-K","10-K/A","20-F","40-F"} and single_security:
         for k,pattern in labels.items():
             found=[]
-            for row in p.rows:
+            for row in p.rows if filing["form"]=="DEF 14A" else []:
                 row=[v for v in row if v]
                 if not row:continue
-                label=clean(re.sub(r"\s*\((?:\d+|\d+ (?:persons|individuals|people))\)\s*", " ",row[0],flags=re.I))
+                label=clean(re.sub(r"\s*\((?:\d+|\d+ (?:persons|individuals|people)|[a-z])\)\s*", " ",row[0],flags=re.I))
                 if not pattern.fullmatch(label):continue
                 raw=clean(" ".join(row[1:]))
                 tokens=re.findall(r"(?<![\d.<≥≤~])\b(\d{1,3}(?:\.\d+)?)\s*%",raw)
@@ -77,13 +77,20 @@ def parse_document(html,filing,single_security):
             # voting power, a holder list or a percentage of float into ownership.
             subject=(r"(?:all )?institutional (?:investors|shareholders|holders)(?: as a group)?"
                      if k=="institutional_holding" else r"(?:all )?(?:directors and executive officers|executive officers and directors) as a group")
-            statement=re.compile(r"(?:as of [a-z]+ \d{1,2}, \d{4}, )?"+subject+
+            statement=re.compile(r"(?:as of ([a-z]+ \d{1,2}, \d{4}), )?"+subject+
                 r" (?:beneficially )?(?:own|owned|hold|held) (\d{1,3}(?:\.\d+)?)\s*% of (?:our |the (?:company.s )?)?(?:total )?outstanding common (?:stock|shares)\.?",re.I)
             for t in p.paragraphs:
                 m=statement.fullmatch(t)
-                if m and float(m[1])<=100:
-                    found.append({**filing,"value":float(m[1]),"basis":"Issuer-disclosed aggregate beneficial ownership (%)","excerpt":t})
-            if len({v["value"] for v in found})==1:ownership[k]=found[0]
+                if m and float(m[2])<=100:
+                    record={**filing,"value":float(m[2]),"basis":"Issuer-disclosed aggregate beneficial ownership (%)","excerpt":t}
+                    if m[1]:
+                        try:
+                            observed=datetime.strptime(m[1],"%B %d, %Y").date()
+                            if observed>date.fromisoformat(filing["filed"]):continue
+                            record["ownership_as_of"]=observed.isoformat()
+                        except ValueError:continue
+                    found.append(record)
+            if len({v["value"] for v in found})==1:ownership[k]=next((v for v in found if v.get("ownership_as_of")),found[0])
     patterns={
       "competitive_advantage":r"\b(?:competitive advantages?|competitive strengths|market position|market share|barriers to entry|exclusive license|patent portfolio)\b",
       "investments":r"\b(?:capital expenditures?|capital spending|capital investments?|acquisition of|investment in)\b",
@@ -111,18 +118,24 @@ def collect(edgar,cik,ticker,exchange,single_security,sub=None,priority=False):
     for group in groups:
         recent=next((x for x in fs if x["form"] in group),None)
         if recent:docs.append(recent)
+    # Previous proxy enables historical disclosure comparison without treating
+    # a change in disclosed holdings as verified buying or selling.
+    previous=[x for x in fs if x["form"]=="DEF 14A" and x not in docs]
+    docs.extend(previous[:1])
     if priority:
         docs.extend([x for x in fs if x["form"] in {"8-K","6-K"} and x not in docs and
                      date.fromisoformat(x["filed"])>=date.today()-timedelta(days=90)][:3])
     docs.sort(key=lambda f:f["filed"],reverse=True)
-    ownership={};excerpts={};failures=[]
+    ownership={};history={};excerpts={};failures=[]
     for f in docs:
         try:
             html=edgar.get_document(f["source"])
             o,q=parse_document(html,f,single_security)
-            ownership.update(o)
+            for k,v in o.items():
+                ownership.setdefault(k,v)
+                history.setdefault(k,[]).append(v)
             for k,v in q.items():excerpts[k]=(excerpts.get(k,[])+v)[:4]
         except Exception as exc:
             failures.append({"form":f["form"],"error_type":type(exc).__name__})
     return {"version":1,"cik":cik,"ticker":ticker,"exchange":exchange,"status":"partial" if failures else "ok","collected_at":datetime.now(timezone.utc).isoformat(),
-      "ownership":ownership,"excerpts":excerpts,"filings":fs[:20],"document_failures":failures}
+      "ownership":ownership,"ownership_history":history,"excerpts":excerpts,"filings":fs[:20],"document_failures":failures}
