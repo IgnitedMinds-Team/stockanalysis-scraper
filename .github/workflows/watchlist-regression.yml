@@ -1,0 +1,43 @@
+name: Watchlist — Consolidated Regression
+on:
+  push:
+    branches:
+      - feature/independent-watchlist-engine
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: IgnitedMinds-Team/stockanalysis
+          ref: fb6b80111e6930f34fffed37431c197370116a48
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install test dependencies
+        run: npm install --no-save --package-lock=false exceljs@4.4.0 playwright@1.58.2
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Watchlist 95-row fixture and safety regression
+        run: node --test scripts/test-watchlist.mjs
+      - name: Website and Excel read-back
+        run: node scripts/test-watchlist-browser.mjs
+      - name: Consolidated PPA regression
+        run: |
+          umask 077
+          log=$(mktemp)
+          trap 'rm -f "$log"' EXIT
+          if node --test scripts/test-ppa-*.mjs >"$log" 2>&1; then
+            grep -E '^# (tests|pass|fail) ' "$log" || true
+            echo "Consolidated PPA regression passed"
+          else
+            grep -E '^# (tests|pass|fail) ' "$log" || true
+            echo "PPA regression failed; detailed logs withheld in public repository"
+            exit 1
+          fi
