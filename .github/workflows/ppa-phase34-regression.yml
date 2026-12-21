@@ -1,0 +1,267 @@
+name: PPA Phase 34 Consolidated Regression
+on:
+  workflow_dispatch:
+  push:
+    branches: [fix/ppa-phase34-portfolio-construction]
+    paths: ['.github/workflows/ppa-phase34-regression.yml']
+concurrency:
+  group: ppa-phase34-regression
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: IgnitedMinds-Team/stockanalysis
+          ref: b6a0a634d4f627fe852d3c06b36c1baf560ea2c3
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - run: npm install --no-save --package-lock=false exceljs@4.4.0 playwright@1.58.2
+      - run: npx playwright install --with-deps chromium
+      - name: Run existing and new regression suites
+        shell: bash
+        run: |
+          set -uo pipefail
+          failed=0
+          for test in scripts/test-portfolio-*.mjs scripts/test-ppa-*.mjs research/ppa/*.test.mjs; do
+            if node "$test" >/tmp/ppa-test.log 2>&1; then
+              echo "PASS $(basename "$test")" | tee -a "$GITHUB_STEP_SUMMARY"
+            else
+              echo "FAIL $(basename "$test")" | tee -a "$GITHUB_STEP_SUMMARY"
+              case "$(basename "$test")" in
+                test-portfolio-browser.mjs|test-ppa-release.mjs|test-ppa-experimental-export.mjs|test-ppa-commercial-excel.mjs|test-ppa-phase26.mjs|test-ppa-phase26-commercial.mjs|test-ppa-phase27.mjs|test-ppa-phase28.mjs|test-ppa-phase29.mjs|test-ppa-phase30.mjs|test-ppa-phase31.mjs|test-ppa-phase32.mjs|test-ppa-phase33.mjs|test-ppa-phase34.mjs) cat /tmp/ppa-test.log ;;
+                *) grep -E '^not ok [0-9]+' /tmp/ppa-test.log | sed -E 's/^(not ok [0-9]+).*/\1/' || true ;;
+              esac
+              failed=1
+            fi
+            rm -f /tmp/ppa-test.log
+          done
+          exit "$failed"
+      - name: Synthetic Excel export read-back
+        env:
+          PPA_SYNTHETIC_PREVIEW: '1'
+        run: node scripts/test-ppa-experimental-export.mjs
+  full_identity_coverage:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: IgnitedMinds-Team/stockanalysis
+          ref: b6a0a634d4f627fe852d3c06b36c1baf560ea2c3
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - run: npm install --no-save --package-lock=false exceljs@4.4.0 playwright@1.58.2
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          path: scraper
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: IgnitedMinds-Team/stockanalysis
+          ref: portfolio-runtime-data
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          path: private-data
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: IgnitedMinds-Team/stockanalysis
+          ref: 59e4d7d47ce8be6f915aee312b6640328146f0be
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          path: phase27-baseline
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          pip install playwright
+          python -m playwright install --with-deps chromium
+      - name: Audit 47 security identities using private request
+        env:
+          PPA_PHASE26_COMMERCIAL: '1'
+          PPA_PHASE27_COMMERCIAL: '1'
+          PPA_PHASE28_COMMERCIAL: '1'
+          PPA_PHASE34_CONSTRUCTION: '1'
+          SCREENER_PLAYWRIGHT_STATE_B64: ${{ secrets.SCREENER_PLAYWRIGHT_STATE_B64 }}
+          SCREENER_AUTOMATION_AUTHORIZED: ${{ vars.SCREENER_AUTOMATION_AUTHORIZED }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp" private-data' EXIT
+          export VALIDATION_ROOT="$tmp"
+          export REQUEST_ID=$(python -c 'import uuid; print(uuid.uuid4())')
+          python - <<'PY'
+          import json,os
+          from pathlib import Path
+          data=json.loads(Path("private-data/data/portfolio-requests/73aaccf0-f7d9-4532-9aac-49ed550d075c.json").read_text())
+          companies=data["companies"]
+          assert len(companies)==47 and len({c["isin"] for c in companies})==47
+          target=Path(os.environ["VALIDATION_ROOT"])/"data/portfolio-requests"
+          target.mkdir(parents=True)
+          (target/(os.environ["REQUEST_ID"]+".json")).write_text(json.dumps({"companies":companies}))
+          PY
+          if [[ -f private-data/data/ppa-phase22-historical-replay.json ]]; then
+            cp private-data/data/ppa-phase22-historical-replay.json "$tmp/historical-replay.json"
+          fi
+          rm -rf private-data
+          python scraper/scripts/refresh-portfolio-financials.py "$tmp" >"$tmp/private.log" 2>&1 || { echo "Authenticated retrieval failed"; exit 1; }
+          unset SCREENER_PLAYWRIGHT_STATE_B64
+          export PPA_COMPARISON_FILE="$tmp/phase27-comparison.json"
+          cp scripts/run-ppa-phase21-coverage.mjs phase27-baseline/scripts/run-ppa-phase21-coverage.mjs
+          set +e
+          (cd phase27-baseline && PPA_BASELINE_MODE=1 node scripts/run-ppa-phase21-coverage.mjs "$tmp/data/portfolio-requests/$REQUEST_ID.json" "$tmp/data/portfolio-results/$REQUEST_ID.json") >"$tmp/baseline.log" 2>&1
+          baseline_rc=$?
+          set -e
+          python - "$tmp/baseline.log" <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
+          import json,sys
+          for line in open(sys.argv[1]):
+              try: d=json.loads(line)
+              except ValueError: continue
+              if d.get("scope")=="47 security identities; synthetic quantities/costs":
+                  keys=("total","valid","unresolved","contradictions","unsafeExecution","unresolvedReasons")
+                  print(json.dumps({"scope":"Phase 27 historical comparison",**{k:d.get(k) for k in keys}}))
+          PY
+          if [[ "$baseline_rc" != "0" ]]; then
+            echo "Historical baseline safety or structural gate failed; candidate will still be independently evaluated."
+          fi
+          if [[ ! -s "$PPA_COMPARISON_FILE" ]]; then
+            echo "Historical comparison snapshot unavailable; candidate audit will run, but the workflow cannot pass."
+            baseline_rc=1
+            unset PPA_COMPARISON_FILE
+          fi
+          set +e
+          node scripts/run-ppa-phase21-coverage.mjs "$tmp/data/portfolio-requests/$REQUEST_ID.json" "$tmp/data/portfolio-results/$REQUEST_ID.json" >"$tmp/live.log" 2>&1
+          rc=$?
+          set -e
+          grep -F 'Phase 26 serialized commercial workbook: 47 holding rows, 17 columns; all output invariants passed' "$tmp/live.log" | tee -a "$GITHUB_STEP_SUMMARY" || true
+          python - "$tmp/live.log" <<'PY'
+          import json,sys
+          for line in open(sys.argv[1]):
+              try: d=json.loads(line)
+              except ValueError: continue
+              if d.get("scope")=="phase27 commercial export":
+                  print(json.dumps({k:d[k] for k in ("scope","total","columns","detailCharacters","internalCharacters","maxDetailCharacters","verified")}))
+              if d.get("scope")=="phase34 construction":
+                  print(json.dumps({k:d[k] for k in ("scope","holdings","ranked","roles","scenarios","executionReady")}))
+              if d.get("scope")=="phase28 commercial export":
+                  print(json.dumps({k:d[k] for k in ("scope","total","columns","detailCharacters","maxDetailCharacters","verified")}))
+              if d.get("scope")=="47 security identities; synthetic quantities/costs":
+                  print(json.dumps({k:d[k] for k in ("scope","total","valid","expectedRestructuringDeferrals","documentedDeferrals","fullyVerifiedCoverage","unresolved","contradictions","validatedValuations","unresolvedReasons","unresolvedSlots","valuationReasons","valuationConflictSlots","directionalReconciliations","unsafeExecution","phase23","phase24","phase25","phase24Comparison")}))
+          PY
+          if [[ "$rc" != "0" ]]; then echo "Unexplained coverage or invariant gate failed; private details suppressed"; fi
+          if [[ -f "$tmp/historical-replay.json" ]]; then
+            if node scripts/run-ppa-phase22-historical-replay.mjs "$tmp/historical-replay.json" >"$tmp/historical.log" 2>&1; then
+              python - "$tmp/historical.log" <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
+          import json,sys
+          for line in open(sys.argv[1]):
+              try: d=json.loads(line)
+              except ValueError: continue
+              if d.get("scope")=="historical archives; diagnostic point-in-time replay":
+                  print(json.dumps({k:d[k] for k in ("scope","archivesSupplied","archivesPending","total","diagnostic","unscored","comparisons","actionMatches","qualityMatches","fullyValidated")}))
+          PY
+              echo "Historical diagnostic replay completed; private data suppressed" | tee -a "$GITHUB_STEP_SUMMARY"
+            else
+              echo "Historical diagnostic replay has evidence gaps; private details suppressed" | tee -a "$GITHUB_STEP_SUMMARY"
+              rc=1
+            fi
+          else
+            echo "Historical replay pending: no private dated reference archives supplied" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+          if [[ "$baseline_rc" != "0" ]]; then rc=1; fi
+          exit "$rc"
+  scraper_reliability:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install playwright
+      - name: Scraper timeout, checkpoint and 47/90 scope regression
+        working-directory: scripts
+        run: python -m unittest -v test_portfolio_progress_transport test_portfolio_refresh_checkpoint
+  ninety_identity_coverage:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: IgnitedMinds-Team/stockanalysis
+          ref: b6a0a634d4f627fe852d3c06b36c1baf560ea2c3
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - run: npm install --no-save --package-lock=false exceljs@4.4.0
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          path: scraper
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: IgnitedMinds-Team/stockanalysis
+          ref: portfolio-runtime-data
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          path: private-data
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          pip install playwright
+          python -m playwright install --with-deps chromium
+      - name: Validate 90 holdings using private security identities
+        env:
+          SCREENER_PLAYWRIGHT_STATE_B64: ${{ secrets.SCREENER_PLAYWRIGHT_STATE_B64 }}
+          SCREENER_AUTOMATION_AUTHORIZED: ${{ vars.SCREENER_AUTOMATION_AUTHORIZED }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp" private-data' EXIT
+          export VALIDATION_ROOT="$tmp"
+          export REQUEST_ID=$(python -c 'import uuid; print(uuid.uuid4())')
+          python - <<'PY'
+          import json,os
+          from pathlib import Path
+          data=json.loads(Path("private-data/data/portfolio-requests/facc7472-5c91-4e34-bd4a-10cf431ad2e8.json").read_text())
+          companies=data["companies"]
+          assert len(companies)==89
+          # Newly verified BSE-only listing uses the exact exchange code.
+          for c in companies:
+              if c["ticker"]=="NSE":
+                  c.update(isin="INE721I01024",bse_code="544937",url="https://www.screener.in/company/544937/")
+              if c["ticker"]=="SBIFUNDS":
+                  c.pop("bse_code",None)
+                  c.update(isin="INE640G01020",url="https://www.screener.in/company/SBIFUNDS/")
+          target=Path(os.environ["VALIDATION_ROOT"])/"data/portfolio-requests"
+          target.mkdir(parents=True)
+          (target/(os.environ["REQUEST_ID"]+".json")).write_text(json.dumps({"companies":companies}))
+          PY
+          rm -rf private-data
+          python scraper/scripts/refresh-portfolio-financials.py "$tmp" >"$tmp/private.log" 2>&1 || { echo "Authenticated retrieval failed"; exit 1; }
+          unset SCREENER_PLAYWRIGHT_STATE_B64
+          if ! node scripts/run-ppa-phase30-coverage.mjs "$tmp/data/portfolio-requests/$REQUEST_ID.json" "$tmp/data/portfolio-results/$REQUEST_ID.json" >"$tmp/coverage.log" 2>&1; then
+            echo "90-holding financial or commercial gate failed; private details suppressed"
+            exit 1
+          fi
+          grep -E '^\{"holdings":90,|^\{"scope":"phase34 construction",' "$tmp/coverage.log" | tee -a "$GITHUB_STEP_SUMMARY"
