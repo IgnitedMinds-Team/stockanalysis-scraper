@@ -1,0 +1,61 @@
+name: US Stocks - Filing-backed Identity Recovery Validation
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  regression:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 0a83e7d6bee5d5c7e3f5b9ce1985f7209087a21e
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r us_stocks/requirements.txt
+      - run: python -m unittest discover -s us_stocks -p 'test_*.py'
+  preview:
+    needs: regression
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    environment: us-private-collection
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 0a83e7d6bee5d5c7e3f5b9ce1985f7209087a21e
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: IgnitedMinds-Team/stockanalysis
+          ref: c9a2d2c622a30c930ef0f1214509b54d5dc2feca
+          token: ${{ secrets.US_APP_READ_TOKEN }}
+          persist-credentials: false
+          sparse-checkout: us-data/v1
+          sparse-checkout-cone-mode: false
+          path: private-data
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r us_stocks/requirements.txt
+      - name: Preview verified identities and financial coverage (read only)
+        env:
+          SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
+          US_IDENTITY_FALLBACK: '1'
+        shell: bash
+        run: |
+          test -n "$SEC_USER_AGENT" || { echo "::error::Missing SEC contact identification"; exit 1; }
+          result=0
+          python us_stocks/identity_recovery_preview.py private-data/us-data/v1 > "$RUNNER_TEMP/identity-preview.log" 2>&1 || result=$?
+          grep -E '^US_IDENTITY_PREVIEW (\{.*\})$|^US_IDENTITY_PREVIEW_ERROR$' "$RUNNER_TEMP/identity-preview.log" || true
+          if [ "$result" -ne 0 ]; then
+            echo "::error::One or more identity source requests failed; no data was published."
+            exit "$result"
+          fi
+      - name: Remove private data
+        if: always()
+        run: rm -rf private-data "$RUNNER_TEMP/identity-preview.log"
