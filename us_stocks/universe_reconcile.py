@@ -93,7 +93,7 @@ def classify(row,old,entries,sec_tickers,quote_keys):
     if t not in sec_tickers and k not in quote_keys:return "no_current_listing_evidence",None
     return "absent_but_conflicting_evidence",None
 
-def run(root,ref):
+def run(root,ref,output=None):
     import base64,gzip
     from collect import universe
     from recovery import recovery_rows
@@ -153,9 +153,13 @@ def run(root,ref):
     digest=hashlib.sha256(json.dumps(manifest,sort_keys=True,separators=(",",":")).encode()).hexdigest()
     print("US_UNIVERSE_RECONCILIATION "+json.dumps({"targets":len(rows),"directory_dates":dates,"quote_date":q["as_of"],"classifications":classes,"proposed_actions":actions,"unresolved_reasons":reasons,"source_errors":errors,"proposed_exclusions":len(exclusions),"plan_sha256":digest,"production_changed":False},sort_keys=True),flush=True)
     if errors:raise SystemExit(1)
+    if output is not None:
+        p=Path(output)
+        with p.open('x') as out:json.dump(manifest,out,sort_keys=True,separators=(',',':'))
+        p.chmod(0o600)
 
 if __name__=="__main__":
     import sys
-    try:run(sys.argv[1],sys.argv[2])
+    try:run(sys.argv[1],sys.argv[2],sys.argv[3] if len(sys.argv)>3 else None)
     except Exception:
         print("US_UNIVERSE_RECONCILIATION_ERROR",flush=True);sys.exit(1)
