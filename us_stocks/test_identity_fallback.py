@@ -67,3 +67,15 @@ class Recovery(unittest.TestCase):
             self.assertEqual(self.agent.collect(self.row)["identity_evidence"]["method"],"directory_and_sec_cover")
             self.sub.update(tickers=["BIPC"],exchanges=["NASDAQ"])
             self.assertEqual(self.agent.collect(self.row)["status"],"identity_unverified")
+
+    def test_preview_identity_only_never_uses_conflicting_companyfacts(self):
+        self.agent.index=[{"ticker":"BIPC","exchange":"NYSE","cik":self.cik,"name":"Brookfield Infrastructure Corp"}]
+        self.sub.update(tickers=["BIPC"],exchanges=["NYSE"])
+        self.agent.get=lambda url:self.sub if "/submissions/" in url else {"cik":999,"facts":{"us-gaap":{"Revenues":{"units":{"USD":[{"val":100}]}}}}}
+        with patch.dict(os.environ,{"US_IDENTITY_ONLY_PREVIEW":"1"}):
+            result=self.agent.collect(self.row)
+            self.assertEqual(result["status"],"ok")
+            self.assertEqual(result["financial_evidence_status"],"companyfacts_identity_mismatch")
+            self.assertEqual(result["annual"],{})
+        with patch.dict(os.environ,{"US_IDENTITY_ONLY_PREVIEW":"0"}):
+            self.assertEqual(self.agent.collect(self.row)["status"],"identity_unverified")
