@@ -17,7 +17,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: IgnitedMinds-Team/stockanalysis
-          ref: 5dacc49ceb1486840dc9cf7e70ece80f72218216
+          ref: 8a8a1622024744637acab404239ada94673e8f58
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
@@ -36,7 +36,7 @@ jobs:
             else
               echo "FAIL $(basename "$test")" | tee -a "$GITHUB_STEP_SUMMARY"
               case "$(basename "$test")" in
-                test-portfolio-browser.mjs|test-ppa-release.mjs|test-ppa-experimental-export.mjs|test-ppa-commercial-excel.mjs|test-ppa-phase26.mjs|test-ppa-phase26-commercial.mjs|test-ppa-phase27.mjs|test-ppa-phase28.mjs|test-ppa-phase29.mjs|test-ppa-phase30.mjs|test-ppa-phase31.mjs|test-ppa-phase32.mjs|test-ppa-phase33.mjs|test-ppa-phase34.mjs|test-ppa-phase35.mjs|test-ppa-phase35-quote-recovery.mjs) cat /tmp/ppa-test.log ;;
+                test-portfolio-browser.mjs|test-ppa-release.mjs|test-ppa-experimental-export.mjs|test-ppa-commercial-excel.mjs|test-ppa-phase26.mjs|test-ppa-phase26-commercial.mjs|test-ppa-phase27.mjs|test-ppa-phase28.mjs|test-ppa-phase29.mjs|test-ppa-phase30.mjs|test-ppa-phase31.mjs|test-ppa-phase32.mjs|test-ppa-phase33.mjs|test-ppa-phase34.mjs|test-ppa-phase35.mjs|test-ppa-phase35-quote-recovery.mjs|test-ppa-phase35-listing-recovery.mjs) cat /tmp/ppa-test.log ;;
                 *) grep -E '^not ok [0-9]+' /tmp/ppa-test.log | sed -E 's/^(not ok [0-9]+).*/\1/' || true ;;
               esac
               failed=1
@@ -55,7 +55,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: IgnitedMinds-Team/stockanalysis
-          ref: 5dacc49ceb1486840dc9cf7e70ece80f72218216
+          ref: 8a8a1622024744637acab404239ada94673e8f58
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
@@ -87,6 +87,26 @@ jobs:
       - run: |
           pip install playwright
           python -m playwright install --with-deps chromium
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/ppa-nse-equity-master.json
+          key: ppa35-nse-master-v1-${{ runner.os }}-${{ github.run_id }}-${{ github.job }}
+          restore-keys: |
+            ppa35-nse-master-v1-${{ runner.os }}-
+      - name: Acquire shared official NSE listing evidence
+        id: listing_master
+        shell: bash
+        run: |
+          export PPA_NSE_LISTING_SNAPSHOT="$RUNNER_TEMP/ppa-nse-equity-master.json"
+          echo "PPA_NSE_LISTING_SNAPSHOT=$PPA_NSE_LISTING_SNAPSHOT" >> "$GITHUB_ENV"
+          echo "PPA_SHARED_LISTING_MODULE=$GITHUB_WORKSPACE/lib/portfolio-listing.js" >> "$GITHUB_ENV"
+          node --input-type=module -e 'import {nseListingRecords} from "./lib/portfolio-listing.js"; try { const rows=await nseListingRecords(); console.log("Verified public exchange listing records: "+rows.length); } catch { console.log("Bulk exchange master unavailable; exact quote metadata recovery remains enabled."); }'
+          if [[ -s "$PPA_NSE_LISTING_SNAPSHOT" ]]; then echo "available=true" >> "$GITHUB_OUTPUT"; fi
+      - uses: actions/cache/save@v4
+        if: steps.listing_master.outputs.available == 'true'
+        with:
+          path: ${{ runner.temp }}/ppa-nse-equity-master.json
+          key: ppa35-nse-master-v1-${{ runner.os }}-${{ github.run_id }}-${{ github.job }}
       - name: Audit 47 security identities using private request
         env:
           PPA_PHASE26_COMMERCIAL: '1'
@@ -203,7 +223,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: IgnitedMinds-Team/stockanalysis
-          ref: 5dacc49ceb1486840dc9cf7e70ece80f72218216
+          ref: 8a8a1622024744637acab404239ada94673e8f58
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
@@ -228,6 +248,26 @@ jobs:
       - run: |
           pip install playwright
           python -m playwright install --with-deps chromium
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/ppa-nse-equity-master.json
+          key: ppa35-nse-master-v1-${{ runner.os }}-${{ github.run_id }}-${{ github.job }}
+          restore-keys: |
+            ppa35-nse-master-v1-${{ runner.os }}-
+      - name: Acquire shared official NSE listing evidence
+        id: listing_master
+        shell: bash
+        run: |
+          export PPA_NSE_LISTING_SNAPSHOT="$RUNNER_TEMP/ppa-nse-equity-master.json"
+          echo "PPA_NSE_LISTING_SNAPSHOT=$PPA_NSE_LISTING_SNAPSHOT" >> "$GITHUB_ENV"
+          echo "PPA_SHARED_LISTING_MODULE=$GITHUB_WORKSPACE/lib/portfolio-listing.js" >> "$GITHUB_ENV"
+          node --input-type=module -e 'import {nseListingRecords} from "./lib/portfolio-listing.js"; try { const rows=await nseListingRecords(); console.log("Verified public exchange listing records: "+rows.length); } catch { console.log("Bulk exchange master unavailable; exact quote metadata recovery remains enabled."); }'
+          if [[ -s "$PPA_NSE_LISTING_SNAPSHOT" ]]; then echo "available=true" >> "$GITHUB_OUTPUT"; fi
+      - uses: actions/cache/save@v4
+        if: steps.listing_master.outputs.available == 'true'
+        with:
+          path: ${{ runner.temp }}/ppa-nse-equity-master.json
+          key: ppa35-nse-master-v1-${{ runner.os }}-${{ github.run_id }}-${{ github.job }}
       - name: Validate 90 holdings using private security identities
         env:
           SCREENER_PLAYWRIGHT_STATE_B64: ${{ secrets.SCREENER_PLAYWRIGHT_STATE_B64 }}
