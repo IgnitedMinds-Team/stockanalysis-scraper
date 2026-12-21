@@ -1,0 +1,158 @@
+name: US Stocks - Universe Reconciliation Validation
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  collector:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 62e08e4a5eae811c0a9824b6bc286bc3e2deff57
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r us_stocks/requirements.txt
+      - run: python -m unittest discover -s us_stocks -p 'test_*.py'
+  application:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    environment: us-private-regression
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Require scoped private repository read access
+        env:
+          APP_READ_TOKEN: ${{ secrets.US_APP_READ_TOKEN }}
+        run: |
+          if [ -z "$APP_READ_TOKEN" ]; then
+            echo "::error::Configure US_APP_READ_TOKEN with read-only access to the private stockanalysis repository."
+            exit 1
+          fi
+      - uses: actions/checkout@v4
+        with:
+          repository: IgnitedMinds-Team/stockanalysis
+          ref: 7d0790ce919fd928fc57baa12b18744750714e0b
+          token: ${{ secrets.US_APP_READ_TOKEN }}
+          persist-credentials: false
+          path: private-app
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Run application regression without publishing private source or logs
+        working-directory: private-app
+        shell: bash
+        run: |
+          if node --test us-stocks/regression.test.js us-stocks/sec-ingestion.test.js us-stocks/sec-screening.test.js us-stocks/combined-financial-recovery.test.js us-stocks/financial-consistency-v2.test.js us-stocks/market.test.js us-stocks/paged-screen.test.js > "$RUNNER_TEMP/us-regression.log" 2>&1; then
+            echo "Application regression passed."
+          else
+            echo "::error::Application regression failed; inspect privately."
+            exit 1
+          fi
+      - name: Run isolated GitHub storage regression tests
+        working-directory: private-app
+        shell: bash
+        run: |
+          if node --test us-stocks/github-store.test.js > "$RUNNER_TEMP/us-storage.log" 2>&1; then
+            echo "GitHub storage regression passed."
+          else
+            echo "::error::GitHub storage regression failed."
+            grep -E '^# (tests|pass|fail|cancelled|skipped|todo) [0-9]+$' "$RUNNER_TEMP/us-storage.log" || true
+            exit 1
+          fi
+      - name: Check direct storage bridge syntax and fail-closed behavior
+        working-directory: private-app
+        shell: bash
+        run: |
+          node --check us-stocks/collector-bridge.js
+          if printf '{"records":[]}' | env -u US_GITHUB_DATA_TOKEN node us-stocks/collector-bridge.js > "$RUNNER_TEMP/us-bridge.log" 2>&1; then
+            echo "::error::Bridge unexpectedly accepted missing credentials."
+            exit 1
+          fi
+          echo "Direct bridge syntax and credential guard passed."
+      - name: Run Excel workbook generation and read-back tests
+        working-directory: private-app
+        shell: bash
+        run: |
+          set -e
+          npm install --prefix "$RUNNER_TEMP/us-excel-deps" --no-audit --no-fund --ignore-scripts exceljs@4.4.0
+          export US_EXCELJS_PATH="$RUNNER_TEMP/us-excel-deps/node_modules/exceljs"
+          if node --test us-stocks/export.test.js > "$RUNNER_TEMP/us-excel.log" 2>&1; then
+            echo "Excel generation and read-back passed."
+          else
+            echo "::error::Excel regression failed."
+            grep -E '^# (tests|pass|fail|cancelled|skipped|todo) [0-9]+$' "$RUNNER_TEMP/us-excel.log" || true
+            exit 1
+          fi
+      - name: Run isolated Chromium browser smoke tests
+        working-directory: private-app
+        shell: bash
+        run: |
+          set -e
+          npm install --prefix "$RUNNER_TEMP/us-browser-deps" --no-audit --no-fund --ignore-scripts playwright@1.58.2
+          export US_PLAYWRIGHT_PATH="$RUNNER_TEMP/us-browser-deps/node_modules/playwright"
+          "$RUNNER_TEMP/us-browser-deps/node_modules/.bin/playwright" install --with-deps chromium
+          if node us-stocks/browser.test.js > "$RUNNER_TEMP/us-browser.log" 2>&1; then
+            echo "Browser smoke tests passed."
+          else
+            echo "::error::Browser regression failed."
+            grep -E '^BROWSER_STAGE=[a-z-]+$' "$RUNNER_TEMP/us-browser.log" || true
+            exit 1
+          fi
+      - name: Validate PPA Phase 23 compatibility
+        working-directory: private-app
+        run: node scripts/test-ppa-phase23.mjs
+      - name: Validate PPA Phase 25 compatibility
+        working-directory: private-app
+        run: node scripts/test-ppa-phase25.mjs
+      - name: Remove private checkout and test output
+        if: always()
+        run: rm -rf private-app "$RUNNER_TEMP/us-regression.log" "$RUNNER_TEMP/us-storage.log" "$RUNNER_TEMP/us-bridge.log" "$RUNNER_TEMP/us-excel.log" "$RUNNER_TEMP/us-excel-deps" "$RUNNER_TEMP/us-browser.log" "$RUNNER_TEMP/us-browser-deps"
+  preview:
+    needs: [collector, application]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    environment: us-private-collection
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 62e08e4a5eae811c0a9824b6bc286bc3e2deff57
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: IgnitedMinds-Team/stockanalysis
+          ref: c9a2d2c622a30c930ef0f1214509b54d5dc2feca
+          token: ${{ secrets.US_APP_READ_TOKEN }}
+          persist-credentials: false
+          sparse-checkout: us-data/v1
+          sparse-checkout-cone-mode: false
+          path: private-data
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r us_stocks/requirements.txt
+      - name: Reconcile full directory and SEC identity evidence (read only)
+        env:
+          SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
+          US_IDENTITY_FALLBACK: '1'
+          US_IDENTITY_ONLY_PREVIEW: '1'
+        shell: bash
+        run: |
+          test -n "$SEC_USER_AGENT" || { echo "::error::Missing SEC contact identification"; exit 1; }
+          result=0
+          python us_stocks/universe_reconcile.py private-data/us-data/v1 c9a2d2c622a30c930ef0f1214509b54d5dc2feca > "$RUNNER_TEMP/universe-reconciliation.log" 2>&1 || result=$?
+          grep -E '^US_UNIVERSE_RECONCILIATION (\{.*\})$|^US_UNIVERSE_RECONCILIATION_ERROR$' "$RUNNER_TEMP/universe-reconciliation.log" || true
+          if [ "$result" -ne 0 ]; then
+            echo "::error::Reconciliation source or validation error; no production data written."
+            exit "$result"
+          fi
+      - name: Remove private data
+        if: always()
+        run: rm -rf private-data "$RUNNER_TEMP/universe-reconciliation.log"
