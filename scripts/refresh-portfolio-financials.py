@@ -224,8 +224,10 @@ async def main():
                 if best:
                     record.update(best[1])
                     record["status"]="Available" if best[2] else "Partial"
+                    record["company_page_status"]="available"
                 else:
                     record["error"]="Financial source unavailable" if permanent_missing==2 else "Screener retrieval failed"
+                    record["company_page_status"]="missing" if permanent_missing==2 else "unverified"
                 previous=results[idx]
                 def rank(r):
                     if not r:return (-1,-1,-1)
