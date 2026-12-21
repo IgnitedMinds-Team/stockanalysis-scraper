@@ -27,7 +27,9 @@ def plan(total, offset, size, count, collection_id):
 
 def run():
     # The workbook remains private and is fixed for the duration of this job.
-    rows=universe(Path(os.environ["US_UNIVERSE_PATH"]).read_bytes(),os.getenv("EXCHANGE","All"))
+    from universe_reconcile import collection_rows
+    workbook=Path(os.environ["US_UNIVERSE_PATH"])
+    rows=collection_rows(universe(workbook.read_bytes(),"All"),workbook.parent,os.getenv("EXCHANGE","All"))
     if os.getenv("US_COVERAGE_ROOT"):
         from recovery import coverage_rows
         rows=coverage_rows(rows,os.environ["US_COVERAGE_ROOT"])
