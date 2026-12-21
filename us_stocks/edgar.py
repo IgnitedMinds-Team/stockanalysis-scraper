@@ -169,8 +169,8 @@ class Edgar:
             if not (row["ticker"]=="SYY" and row["exchange"]=="NYSE" and row["cik"]==96021 and
                     re.fullmatch(r"sysco holdings corp(?:oration)?[.]?",str(sub.get("name","")).strip(),re.I)):
                 return {"status":"identity_unverified","identity_reason":"issuer_change_requires_review"}
-        if str(facts.get("cik","")).lstrip("0")!=str(cik):
-            # Never use financial facts belonging to another issuer.
+        facts_mismatch=str(facts.get("cik","")).lstrip("0")!=str(cik)
+        if facts_mismatch and os.getenv("US_IDENTITY_ONLY_PREVIEW")!="1":
             return {"status":"identity_unverified","identity_reason":"companyfacts_identity_mismatch"}
         if not self.fallback_identity and not any(self.ticker_key(t)==self.ticker_key(row["ticker"]) and self.exchange_key(e)==self.exchange_key(row["exchange"]) for t,e in zip(sub.get("tickers",[]),sub.get("exchanges",[]))):
             if os.getenv("US_IDENTITY_FALLBACK")=="1":
@@ -179,11 +179,13 @@ class Edgar:
             if not self.fallback_identity:
                 return {"status":"identity_unverified","identity_reason":"submissions_ticker_exchange_mismatch"}
             sub=self.fallback_identity[1]
+        # Preview can establish identity separately; conflicting facts are never accepted.
+        if facts_mismatch:facts={"cik":cik,"facts":{}}
         self.stage="financial_extraction"
         self.last_facts=facts
         self.last_submissions=sub
         annual,quarterly=financial_periods(facts)
-        return {"status":"ok","cik":cik,"ticker":row["ticker"],"exchange":row["exchange"],"source":facts_url,"submissions_source":sub_url,**({"identity_evidence":self.fallback_identity[2]} if self.fallback_identity else {}),
+        return {"status":"ok","cik":cik,"ticker":row["ticker"],"exchange":row["exchange"],"source":facts_url,"submissions_source":sub_url,**({"financial_evidence_status":"companyfacts_identity_mismatch"} if facts_mismatch else {}),**({"identity_evidence":self.fallback_identity[2]} if self.fallback_identity else {}),
                 "annual":annual,"quarterly":quarterly,"native_financial_evidence":native_financial_evidence(facts),"issuer_market_evidence":{**issuer_market_evidence(facts),"single_listed_security":not (self.fallback_identity and self.fallback_identity[2]["method"]=="directory_and_sec_cover") and len(set(sub.get("tickers",[])))==1 and len(sub.get("tickers",[]))==1},"issuer_is_fund":any(form in ("N-CSR","N-CSRS","N-CEN","N-2","N-2/A") for form in sub.get("filings",{}).get("recent",{}).get("form",[])),"issuer_sic":str(sub.get("sic") or "").zfill(4) if str(sub.get("sic") or "").isdigit() and 0<int(sub["sic"])<=9999 else None,"issuer_sic_description":sub.get("sicDescription"),"filings":recent_filings(sub,cik)}
 
 # Only consolidated, standard US-GAAP facts in matching units.
