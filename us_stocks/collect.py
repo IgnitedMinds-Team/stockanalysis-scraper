@@ -205,7 +205,11 @@ def main():
         response.raise_for_status()
         raw=response.content
     print("US_STAGE=universe-parse",flush=True)
-    rows=universe(raw,os.getenv("EXCHANGE","All"))
+    if direct:
+        from universe_reconcile import collection_rows
+        rows=collection_rows(universe(raw,"All"),Path(os.environ["US_UNIVERSE_PATH"]).parent,os.getenv("EXCHANGE","All"))
+    else:
+        rows=universe(raw,os.getenv("EXCHANGE","All"))
     if os.getenv("US_COVERAGE_ROOT"):
         from recovery import coverage_rows
         rows=coverage_rows(rows,os.environ["US_COVERAGE_ROOT"])
