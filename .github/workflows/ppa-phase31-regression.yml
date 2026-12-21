@@ -17,7 +17,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: IgnitedMinds-Team/stockanalysis
-          ref: 7493522d94ec7d4c7dec78775df408cdb506808c
+          ref: 806a901e6de8da719fd28fe3b676f4fd70d7c3a9
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
@@ -55,7 +55,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: IgnitedMinds-Team/stockanalysis
-          ref: 7493522d94ec7d4c7dec78775df408cdb506808c
+          ref: 806a901e6de8da719fd28fe3b676f4fd70d7c3a9
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
@@ -120,7 +120,27 @@ jobs:
           unset SCREENER_PLAYWRIGHT_STATE_B64
           export PPA_COMPARISON_FILE="$tmp/phase27-comparison.json"
           cp scripts/run-ppa-phase21-coverage.mjs phase27-baseline/scripts/run-ppa-phase21-coverage.mjs
-          (cd phase27-baseline && PPA_BASELINE_MODE=1 node scripts/run-ppa-phase21-coverage.mjs "$tmp/data/portfolio-requests/$REQUEST_ID.json" "$tmp/data/portfolio-results/$REQUEST_ID.json") >"$tmp/baseline.log" 2>&1 || { echo "Phase 27 baseline regression failed; private details suppressed"; exit 1; }
+          set +e
+          (cd phase27-baseline && PPA_BASELINE_MODE=1 node scripts/run-ppa-phase21-coverage.mjs "$tmp/data/portfolio-requests/$REQUEST_ID.json" "$tmp/data/portfolio-results/$REQUEST_ID.json") >"$tmp/baseline.log" 2>&1
+          baseline_rc=$?
+          set -e
+          python - "$tmp/baseline.log" <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
+          import json,sys
+          for line in open(sys.argv[1]):
+              try: d=json.loads(line)
+              except ValueError: continue
+              if d.get("scope")=="47 security identities; synthetic quantities/costs":
+                  keys=("total","valid","unresolved","contradictions","unsafeExecution","unresolvedReasons")
+                  print(json.dumps({"scope":"Phase 27 historical comparison",**{k:d.get(k) for k in keys}}))
+          PY
+          if [[ "$baseline_rc" != "0" ]]; then
+            echo "Historical baseline safety or structural gate failed; candidate will still be independently evaluated."
+          fi
+          if [[ ! -s "$PPA_COMPARISON_FILE" ]]; then
+            echo "Historical comparison snapshot unavailable; candidate audit will run, but the workflow cannot pass."
+            baseline_rc=1
+            unset PPA_COMPARISON_FILE
+          fi
           set +e
           node scripts/run-ppa-phase21-coverage.mjs "$tmp/data/portfolio-requests/$REQUEST_ID.json" "$tmp/data/portfolio-results/$REQUEST_ID.json" >"$tmp/live.log" 2>&1
           rc=$?
@@ -157,6 +177,7 @@ jobs:
           else
             echo "Historical replay pending: no private dated reference archives supplied" | tee -a "$GITHUB_STEP_SUMMARY"
           fi
+          if [[ "$baseline_rc" != "0" ]]; then rc=1; fi
           exit "$rc"
   scraper_reliability:
     runs-on: ubuntu-24.04
@@ -179,7 +200,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: IgnitedMinds-Team/stockanalysis
-          ref: 7493522d94ec7d4c7dec78775df408cdb506808c
+          ref: 806a901e6de8da719fd28fe3b676f4fd70d7c3a9
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
