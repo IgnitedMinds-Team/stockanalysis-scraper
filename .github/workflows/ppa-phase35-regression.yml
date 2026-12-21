@@ -17,7 +17,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: IgnitedMinds-Team/stockanalysis
-          ref: e5b65c19008a8ff3940d5482d6476b31485b2ac9
+          ref: 5dacc49ceb1486840dc9cf7e70ece80f72218216
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
@@ -36,7 +36,7 @@ jobs:
             else
               echo "FAIL $(basename "$test")" | tee -a "$GITHUB_STEP_SUMMARY"
               case "$(basename "$test")" in
-                test-portfolio-browser.mjs|test-ppa-release.mjs|test-ppa-experimental-export.mjs|test-ppa-commercial-excel.mjs|test-ppa-phase26.mjs|test-ppa-phase26-commercial.mjs|test-ppa-phase27.mjs|test-ppa-phase28.mjs|test-ppa-phase29.mjs|test-ppa-phase30.mjs|test-ppa-phase31.mjs|test-ppa-phase32.mjs|test-ppa-phase33.mjs|test-ppa-phase34.mjs|test-ppa-phase35.mjs) cat /tmp/ppa-test.log ;;
+                test-portfolio-browser.mjs|test-ppa-release.mjs|test-ppa-experimental-export.mjs|test-ppa-commercial-excel.mjs|test-ppa-phase26.mjs|test-ppa-phase26-commercial.mjs|test-ppa-phase27.mjs|test-ppa-phase28.mjs|test-ppa-phase29.mjs|test-ppa-phase30.mjs|test-ppa-phase31.mjs|test-ppa-phase32.mjs|test-ppa-phase33.mjs|test-ppa-phase34.mjs|test-ppa-phase35.mjs|test-ppa-phase35-quote-recovery.mjs) cat /tmp/ppa-test.log ;;
                 *) grep -E '^not ok [0-9]+' /tmp/ppa-test.log | sed -E 's/^(not ok [0-9]+).*/\1/' || true ;;
               esac
               failed=1
@@ -55,7 +55,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: IgnitedMinds-Team/stockanalysis
-          ref: e5b65c19008a8ff3940d5482d6476b31485b2ac9
+          ref: 5dacc49ceb1486840dc9cf7e70ece80f72218216
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
@@ -203,7 +203,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: IgnitedMinds-Team/stockanalysis
-          ref: e5b65c19008a8ff3940d5482d6476b31485b2ac9
+          ref: 5dacc49ceb1486840dc9cf7e70ece80f72218216
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
