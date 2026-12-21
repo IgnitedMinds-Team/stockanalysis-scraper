@@ -205,7 +205,11 @@ def main():
         response.raise_for_status()
         raw=response.content
     print("US_STAGE=universe-parse",flush=True)
-    rows=universe(raw,os.getenv("EXCHANGE","All"))
+    if direct:
+        from universe_reconcile import collection_rows
+        rows=collection_rows(universe(raw,"All"),Path(os.environ["US_UNIVERSE_PATH"]).parent,os.getenv("EXCHANGE","All"))
+    else:
+        rows=universe(raw,os.getenv("EXCHANGE","All"))
     if os.getenv("US_COVERAGE_ROOT"):
         from recovery import coverage_rows
         rows=coverage_rows(rows,os.environ["US_COVERAGE_ROOT"])
@@ -288,8 +292,11 @@ def main():
     print(f"US_RESULT completed={len(completed)} failed={len(failed)} total={len(batch)}",flush=True)
     print(f"US_OUTCOMES identity_review={review} incomplete={incomplete} errors={errors}",flush=True)
     # Review cases remain in the retryable checkpoint; never count them as completed.
-    # A batch with no verified records or genuine collection errors must still fail.
-    if errors or not completed: raise SystemExit(1)
+    # Only the dedicated recovery job may continue past review-only batches.
+    from identity_fallback import batch_requires_failure
+    if batch_requires_failure(errors,len(completed),review,len(batch),os.getenv("US_IDENTITY_FALLBACK")=="1"): raise SystemExit(1)
+    if not completed and review==len(batch):
+        print(f"US_IDENTITY_REVIEW_ONLY total={review}",flush=True)
 
 if __name__=="__main__":
     try:

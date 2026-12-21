@@ -1,0 +1,242 @@
+name: US Stocks - Filing-backed Identity Recovery and Final Audit
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: us-stocks-collection
+  cancel-in-progress: false
+jobs:
+  identity:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    environment: us-private-collection
+    env:
+      US_COLLECTOR_BRIDGE: ${{ github.workspace }}/private-app/us-stocks/collector-bridge.js
+      US_UNIVERSE_PATH: ${{ github.workspace }}/private-data/us-data/v1/universe.xlsx
+      US_DATA_PROVIDER: sec
+      US_FULL_ENRICHMENT: '1'
+      SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
+      EXCHANGE: All
+      MODE: full
+      BATCH_SIZE: '200'
+      BATCH_COUNT: '5'
+      OFFSET: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Require full financial refresh
+        run: 'test "$MODE" = full && [[ "$EXCHANGE" =~ ^(All|NYSE|NASDAQ)$ ]]'
+      - uses: actions/checkout@v4
+        with:
+          repository: IgnitedMinds-Team/stockanalysis
+          ref: 0348637003be49902913c113680d3bc6930cf06e
+          token: ${{ secrets.US_APP_READ_TOKEN }}
+          persist-credentials: false
+          path: private-app
+      - uses: actions/checkout@v4
+        with:
+          repository: IgnitedMinds-Team/stockanalysis
+          ref: c9a2d2c622a30c930ef0f1214509b54d5dc2feca
+          token: ${{ secrets.US_APP_READ_TOKEN }}
+          persist-credentials: false
+          sparse-checkout: us-data/v1
+          sparse-checkout-cone-mode: false
+          path: private-data
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r us_stocks/requirements.txt
+      - run: python -m unittest discover -s us_stocks -p 'test_*.py'
+      - name: Recover unverified identities and failed records
+        env:
+          US_RECOVERY_ROOT: ${{ github.workspace }}/private-data/us-data/v1
+          COLLECTION_ID: valuation-identity-filing-20261221-v2
+          US_IDENTITY_FALLBACK: '1'
+          US_GITHUB_DATA_TOKEN: ${{ secrets.US_GITHUB_DATA_TOKEN }}
+          US_CHECKPOINT_PATH: ${{ runner.temp }}/us-identity-checkpoint.json
+        run: |
+          test -n "$US_GITHUB_DATA_TOKEN" || { echo "::error::Missing collection write credential"; exit 1; }
+          test -n "$SEC_USER_AGENT" || { echo "::error::Missing SEC contact identification"; exit 1; }
+          test -f "$US_UNIVERSE_PATH" || { echo "::error::Private universe workbook missing"; exit 1; }
+          if ! python us_stocks/collect_sequence.py > "$RUNNER_TEMP/us-identity-collection.log" 2>&1; then
+            grep -E '^US_STAGE=(universe-parse|checkpoint-read|sec-contact-validation|collection|publication|checkpoint-write)$|^US_STORAGE_ERROR=(SHARD_SIZE|RECORD_SIZE|HTTP_(401|403|404|409|422|429|500|502|503|504)|RECORD_VALIDATION|CHECKPOINT_MISMATCH|INDEX_RACE|TIMEOUT|OTHER)$|^US_ERROR=(ValueError|RuntimeError|KeyError|FileNotFoundError|PermissionError|HTTPError|JSONDecodeError|TimeoutError|TypeError|OSError|OtherError)$|^US_SEQUENCE total=[0-9]+ batches=[0-9]+$|^US_BATCH offset=[0-9]+ size=[0-9]+$|^US_SEQUENCE_DONE batches=[0-9]+ next_offset=[0-9]+$|^US_RESULT completed=[0-9]+ failed=[0-9]+ total=[0-9]+$|^US_OUTCOMES identity_review=[0-9]+ incomplete=[0-9]+ errors=[0-9]+$|^US_IDENTITY_REVIEW_ONLY total=[0-9]+$' "$RUNNER_TEMP/us-identity-collection.log" || true
+            echo "::error::Private collection failed; see sanitized stages above."
+            exit 1
+          fi
+          grep -E '^US_SEQUENCE total=[0-9]+ batches=[0-9]+$|^US_BATCH offset=[0-9]+ size=[0-9]+$|^US_SEQUENCE_DONE batches=[0-9]+ next_offset=[0-9]+$|^US_RESULT completed=[0-9]+ failed=[0-9]+ total=[0-9]+$|^US_OUTCOMES identity_review=[0-9]+ incomplete=[0-9]+ errors=[0-9]+$|^US_IDENTITY_REVIEW_ONLY total=[0-9]+$' "$RUNNER_TEMP/us-identity-collection.log" || true
+          echo "Private collection completed."
+      - name: Remove private files
+        if: always()
+        run: rm -rf private-app private-data "$RUNNER_TEMP/us-identity-collection.log" "$RUNNER_TEMP/us-identity-checkpoint.json"
+  audit:
+    needs: identity
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    environment: us-private-regression
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: IgnitedMinds-Team/stockanalysis
+          ref: 0348637003be49902913c113680d3bc6930cf06e
+          token: ${{ secrets.US_APP_READ_TOKEN }}
+          persist-credentials: false
+          path: baseline-app
+      - uses: actions/checkout@v4
+        with:
+          repository: IgnitedMinds-Team/stockanalysis
+          ref: 0348637003be49902913c113680d3bc6930cf06e
+          token: ${{ secrets.US_APP_READ_TOKEN }}
+          persist-credentials: false
+          path: candidate-app
+      - uses: actions/checkout@v4
+        with:
+          repository: IgnitedMinds-Team/stockanalysis
+          ref: c9a2d2c622a30c930ef0f1214509b54d5dc2feca
+          token: ${{ secrets.US_APP_READ_TOKEN }}
+          persist-credentials: false
+          sparse-checkout: us-data/v1
+          sparse-checkout-cone-mode: false
+          path: before-data
+      - uses: actions/checkout@v4
+        with:
+          repository: IgnitedMinds-Team/stockanalysis
+          ref: us-stock-data
+          token: ${{ secrets.US_APP_READ_TOKEN }}
+          persist-credentials: false
+          sparse-checkout: us-data/v1
+          sparse-checkout-cone-mode: false
+          path: after-data
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Audit aggregate share and valuation changes (read only)
+        shell: bash
+        run: |
+          if ! node --max-old-space-size=6144 us_stocks/valuation_recovery_audit.mjs baseline-app candidate-app before-data/us-data/v1 after-data/us-data/v1 > "$RUNNER_TEMP/valuation-audit.log" 2>&1; then
+            echo "::error::Valuation audit failed; private source and logs withheld."
+            exit 1
+          fi
+          grep -E '^\{"exchange":"(NYSE|NASDAQ|All)","quoteDate":' "$RUNNER_TEMP/valuation-audit.log"
+      - name: Remove private files
+        if: always()
+        run: rm -rf baseline-app candidate-app before-data after-data "$RUNNER_TEMP/valuation-audit.log"
+  quotes:
+    needs: audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install requests
+      - run: python -m unittest discover -s us_stocks -p 'test_market.py'
+      - run: python us_stocks/market.py
+      - name: Keep separate CC BY-SA snapshot for manual validation or publication
+        uses: actions/upload-artifact@v4
+        with:
+          name: us-eod-cc-by-sa
+          path: market-snapshot.json
+          retention-days: 7
+  publish:
+    needs: quotes
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: us-private-collection
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: IgnitedMinds-Team/stockanalysis
+          ref: 0348637003be49902913c113680d3bc6930cf06e
+          token: ${{ secrets.US_APP_READ_TOKEN }}
+          persist-credentials: false
+          path: private-app
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/download-artifact@v4
+        with:
+          name: us-eod-cc-by-sa
+      - uses: actions/checkout@v4
+        with:
+          repository: IgnitedMinds-Team/stockanalysis
+          ref: us-stock-data
+          token: ${{ secrets.US_APP_READ_TOKEN }}
+          persist-credentials: false
+          sparse-checkout: us-data/v1
+          sparse-checkout-cone-mode: false
+          path: current-data
+      - name: Validate proposed prices without dropping existing valuations
+        id: quote_guard
+        shell: bash
+        run: |
+          node --max-old-space-size=4096 --input-type=module <<'JS' >> "$GITHUB_OUTPUT"
+          import fs from 'node:fs';
+          import {decodeShard} from './private-app/us-stocks/github-store.js';
+          import {buildRows} from './private-app/api/us-stocks.js';
+          import {validateMarketSnapshot} from './private-app/us-stocks/market.js';
+          const root='current-data/us-data/v1';
+          const read=p=>JSON.parse(fs.readFileSync(p,'utf8'));
+          const old=decodeShard(read(root+'/market/quotes.json'));
+          const next=validateMarketSnapshot(read('market-snapshot.json'));
+          const now=Math.max(Date.parse(old.collected_at),Date.parse(next.collected_at));
+          const records=read(root+'/index.json').shards.flatMap(s=>decodeShard(read(root+'/index/'+s+'.json')).records);
+          const id=r=>r.exchange+'|'+r.ticker;
+          const previous=buildRows(records,now,old), proposed=new Map(buildRows(records,now,next).map(r=>[id(r),r]));
+          const fields=['cmp','market_cap','pe','industry_pe','peg'];
+          const losses=Object.fromEntries(fields.map(k=>[k,previous.filter(r=>Number.isFinite(r[k])&&!Number.isFinite(proposed.get(id(r))?.[k])).length]));
+          const gains=Object.fromEntries(fields.map(k=>[k,previous.filter(r=>!Number.isFinite(r[k])&&Number.isFinite(proposed.get(id(r))?.[k])).length]));
+          const oldKeys=new Set(old.records.map(id)),newKeys=new Set(next.records.map(id));
+          const missingQuotes=[...oldKeys].filter(k=>!newKeys.has(k)).length;
+          const safe=next.as_of>=old.as_of&&(!old.split_checked||next.split_checked)&&missingQuotes===0&&Object.values(losses).every(n=>n===0);
+          console.error('US_QUOTE_GUARD '+JSON.stringify({beforeDate:old.as_of,proposedDate:next.as_of,missingQuotes,losses,gains,safe}));
+          console.log('publish='+safe);
+          JS
+      - name: Publish market-only data
+        if: steps.quote_guard.outputs.publish == 'true'
+        env:
+          US_GITHUB_DATA_TOKEN: ${{ secrets.US_GITHUB_DATA_TOKEN }}
+          US_GITHUB_DATA_BRANCH: us-stock-data
+        run: |
+          node -e 'const fs=require("fs");process.stdout.write(JSON.stringify({action:"market_publish",snapshot:JSON.parse(fs.readFileSync("market-snapshot.json","utf8"))}))' | node private-app/us-stocks/collector-bridge.js
+  final_audit:
+    needs: publish
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    environment: us-private-regression
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: IgnitedMinds-Team/stockanalysis
+          ref: 0348637003be49902913c113680d3bc6930cf06e
+          token: ${{ secrets.US_APP_READ_TOKEN }}
+          persist-credentials: false
+          path: private-app
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Recompute and verify live screening coverage
+        env:
+          US_GITHUB_DATA_TOKEN: ${{ secrets.US_APP_READ_TOKEN }}
+          US_GITHUB_DATA_BRANCH: us-stock-data
+        run: node --max-old-space-size=4096 us_stocks/screen_audit.mjs private-app
+      - name: Remove private app
+        if: always()
+        run: rm -rf private-app

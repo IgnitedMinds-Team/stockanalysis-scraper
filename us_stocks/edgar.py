@@ -11,6 +11,7 @@ class Edgar:
         self.session.headers.update({"User-Agent":agent,"Accept":"application/json"})
         self.index = None
         self.alternative_index = None
+        self.fallback_identity = None
 
     def get(self,url):
         for attempt in range(3):
@@ -50,6 +51,29 @@ class Edgar:
                 time.sleep(5*2**attempt)
         raise RuntimeError("SEC filing temporarily unavailable")
 
+    def get_master_index(self,year,quarter):
+        url=f"https://www.sec.gov/Archives/edgar/full-index/{year}/QTR{quarter}/master.idx"
+        for attempt in range(3):
+            time.sleep(0.3)
+            try:
+                with self.session.get(url,timeout=60,stream=True,headers={"Accept":"text/plain"},allow_redirects=False) as response:
+                    if response.status_code in (429,500,502,503,504):
+                        time.sleep(5*2**attempt);continue
+                    response.raise_for_status()
+                    if response.status_code!=200:raise ValueError("Invalid SEC index response")
+                    chunks=[];size=0
+                    for chunk in response.iter_content(65536):
+                        size+=len(chunk)
+                        if size>80_000_000:raise ValueError("SEC index size limit")
+                        chunks.append(chunk)
+                    raw=b"".join(chunks).decode("latin-1")
+                    if "CIK|Company Name|Form Type|Date Filed|Filename" not in raw:raise ValueError("Invalid SEC master index")
+                    return raw
+            except (requests.Timeout,requests.ConnectionError):
+                if attempt==2:raise
+                time.sleep(5*2**attempt)
+        raise RuntimeError("SEC master index unavailable")
+
     @staticmethod
     def ticker_key(value):
         return str(value or "").strip().upper().replace("-",".")
@@ -63,6 +87,7 @@ class Edgar:
 
     def cik(self,row):
         self.identity_reason="unresolved"
+        self.fallback_identity=None
         if self.index is None:
             data=self.get("https://www.sec.gov/files/company_tickers_exchange.json")
             self.index=[dict(zip(data["fields"],x)) for x in data["data"]]
@@ -98,6 +123,10 @@ class Edgar:
         candidates={int(x["cik_str"]) for x in self.alternative_index if self.ticker_key(x.get("ticker"))==ticker}
         if len(candidates)!=1:
             self.identity_reason="ticker_not_in_sec_indexes" if not candidates else "ambiguous_alternative_cik"
+            if not candidates and os.getenv("US_IDENTITY_FALLBACK")=="1":
+                from identity_fallback import resolve
+                self.fallback_identity=resolve(self,row)
+                if self.fallback_identity:return self.fallback_identity[0]
             return None
         cik=next(iter(candidates))
         sub=self.get(f"https://data.sec.gov/submissions/CIK{cik:010d}.json")
@@ -107,6 +136,10 @@ class Edgar:
         if not any(self.ticker_key(t)==ticker and self.exchange_key(e)==exchange
                    for t,e in zip(sub.get("tickers",[]),sub.get("exchanges",[]))):
             self.identity_reason="submissions_ticker_exchange_mismatch"
+            if os.getenv("US_IDENTITY_FALLBACK")=="1":
+                from identity_fallback import resolve
+                self.fallback_identity=resolve(self,row,cik)
+                if self.fallback_identity:return cik
             return None
         return cik
 
@@ -119,7 +152,7 @@ class Edgar:
         facts_url=f"{root}/api/xbrl/companyfacts/CIK{cik:010d}.json"
         sub_url=f"{root}/submissions/CIK{cik:010d}.json"
         self.stage="submissions"
-        sub=self.get(sub_url)
+        sub=self.fallback_identity[1] if self.fallback_identity else self.get(sub_url)
         self.stage="companyfacts"
         try:
             facts=self.get(facts_url)
@@ -136,17 +169,24 @@ class Edgar:
             if not (row["ticker"]=="SYY" and row["exchange"]=="NYSE" and row["cik"]==96021 and
                     re.fullmatch(r"sysco holdings corp(?:oration)?[.]?",str(sub.get("name","")).strip(),re.I)):
                 return {"status":"identity_unverified","identity_reason":"issuer_change_requires_review"}
-        if str(facts.get("cik","")).lstrip("0")!=str(cik):
-            # Never use financial facts belonging to another issuer.
+        facts_mismatch=str(facts.get("cik","")).lstrip("0")!=str(cik)
+        if facts_mismatch and os.getenv("US_IDENTITY_ONLY_PREVIEW")!="1":
             return {"status":"identity_unverified","identity_reason":"companyfacts_identity_mismatch"}
-        if not any(self.ticker_key(t)==self.ticker_key(row["ticker"]) and self.exchange_key(e)==self.exchange_key(row["exchange"]) for t,e in zip(sub.get("tickers",[]),sub.get("exchanges",[]))):
-            return {"status":"identity_unverified","identity_reason":"submissions_ticker_exchange_mismatch"}
+        if not self.fallback_identity and not any(self.ticker_key(t)==self.ticker_key(row["ticker"]) and self.exchange_key(e)==self.exchange_key(row["exchange"]) for t,e in zip(sub.get("tickers",[]),sub.get("exchanges",[]))):
+            if os.getenv("US_IDENTITY_FALLBACK")=="1":
+                from identity_fallback import resolve
+                self.fallback_identity=resolve(self,row,cik)
+            if not self.fallback_identity:
+                return {"status":"identity_unverified","identity_reason":"submissions_ticker_exchange_mismatch"}
+            sub=self.fallback_identity[1]
+        # Preview can establish identity separately; conflicting facts are never accepted.
+        if facts_mismatch:facts={"cik":cik,"facts":{}}
         self.stage="financial_extraction"
         self.last_facts=facts
         self.last_submissions=sub
         annual,quarterly=financial_periods(facts)
-        return {"status":"ok","cik":cik,"ticker":row["ticker"],"exchange":row["exchange"],"source":facts_url,"submissions_source":sub_url,
-                "annual":annual,"quarterly":quarterly,"native_financial_evidence":native_financial_evidence(facts),"issuer_market_evidence":{**issuer_market_evidence(facts),"single_listed_security":len(set(sub.get("tickers",[])))==1 and len(sub.get("tickers",[]))==1},"issuer_is_fund":any(form in ("N-CSR","N-CSRS","N-CEN","N-2","N-2/A") for form in sub.get("filings",{}).get("recent",{}).get("form",[])),"issuer_sic":str(sub.get("sic") or "").zfill(4) if str(sub.get("sic") or "").isdigit() and 0<int(sub["sic"])<=9999 else None,"issuer_sic_description":sub.get("sicDescription"),"filings":recent_filings(sub,cik)}
+        return {"status":"ok","cik":cik,"ticker":row["ticker"],"exchange":row["exchange"],"source":facts_url,"submissions_source":sub_url,**({"financial_evidence_status":"companyfacts_identity_mismatch"} if facts_mismatch else {}),**({"identity_evidence":self.fallback_identity[2]} if self.fallback_identity else {}),
+                "annual":annual,"quarterly":quarterly,"native_financial_evidence":native_financial_evidence(facts),"issuer_market_evidence":{**issuer_market_evidence(facts),"single_listed_security":not (self.fallback_identity and self.fallback_identity[2]["method"]=="directory_and_sec_cover") and len(set(sub.get("tickers",[])))==1 and len(sub.get("tickers",[]))==1},"issuer_is_fund":any(form in ("N-CSR","N-CSRS","N-CEN","N-2","N-2/A") for form in sub.get("filings",{}).get("recent",{}).get("form",[])),"issuer_sic":str(sub.get("sic") or "").zfill(4) if str(sub.get("sic") or "").isdigit() and 0<int(sub["sic"])<=9999 else None,"issuer_sic_description":sub.get("sicDescription"),"filings":recent_filings(sub,cik)}
 
 # Only consolidated, standard US-GAAP facts in matching units.
 TAGS={
