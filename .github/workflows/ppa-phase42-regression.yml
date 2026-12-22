@@ -1,0 +1,73 @@
+name: PPA Phase 42 Consolidated Regression
+on:
+  workflow_dispatch:
+  push:
+    branches: [fix/ppa-phase42-recommendation-engine]
+    paths: ['.github/workflows/ppa-phase42-regression.yml']
+permissions:
+  contents: read
+concurrency:
+  group: ppa-phase42-regression-${{ github.sha }}
+  cancel-in-progress: true
+jobs:
+  regression:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: IgnitedMinds-Team/stockanalysis
+          ref: d7f90495a42a7261b917b4d570f9a9d28a6a82ce
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - run: npm install --no-save --package-lock=false exceljs@4.4.0 playwright@1.58.2
+      - run: npx playwright install --with-deps chromium
+      - name: PPA complete repository regression
+        shell: bash
+        run: |
+          set -uo pipefail
+          failed=0
+          for test in scripts/test-portfolio-*.mjs scripts/test-ppa-*.mjs research/ppa/*.test.mjs scripts/test-pre-ipo-research-list.cjs; do
+            if node "$test" >/tmp/ppa42-test.log 2>&1; then
+              echo "PASS $(basename "$test")" | tee -a "$GITHUB_STEP_SUMMARY"
+            else
+              echo "FAIL $(basename "$test")" | tee -a "$GITHUB_STEP_SUMMARY"
+              cat /tmp/ppa42-test.log
+              failed=1
+            fi
+            rm -f /tmp/ppa42-test.log
+          done
+          exit "$failed"
+      - name: Synthetic Excel export read-back
+        env:
+          PPA_SYNTHETIC_PREVIEW: '1'
+        run: node scripts/test-ppa-experimental-export.mjs
+  live_amfi:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: IgnitedMinds-Team/stockanalysis
+          ref: d7f90495a42a7261b917b4d570f9a9d28a6a82ce
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Verify live AMFI exact scheme and current TER
+        shell: bash
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import {fetchAmfiTer} from './lib/portfolio-amfi-ter.js';
+          import {fundExpenseEvidence} from './lib/portfolio-phase31.js';
+          const isin='INF277KA1976',now=Date.now();
+          const records=await fetchAmfiTer(isin,{now});
+          const valid=records.map(record=>fundExpenseEvidence(record,{isin,now})).filter(Boolean).sort((a,b)=>b.terDate.localeCompare(a.terDate));
+          assert.ok(valid.length,'Live AMFI exact-scheme TER not retrieved; release gate failed.');
+          console.log('Verified live AMFI TER date:',valid[0].terDate,'TER:',valid[0].ter);
+          JS
