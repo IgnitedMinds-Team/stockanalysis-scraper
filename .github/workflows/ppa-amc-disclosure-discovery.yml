@@ -1,0 +1,31 @@
+name: PPA AMC Disclosure Discovery
+on:
+  workflow_dispatch:
+  push:
+    branches: [fix/ppa-phase41-amc-quality]
+    paths: ['.github/workflows/ppa-amc-disclosure-discovery.yml', 'scripts/ppa_amc_disclosure_discovery.py', 'scripts/test_ppa_amc_disclosure_discovery.py']
+  schedule:
+    - cron: '35 04 * * 1'
+permissions:
+  contents: read
+concurrency:
+  group: ppa-amc-disclosure-discovery
+  cancel-in-progress: false
+jobs:
+  discover:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -s scripts -p test_ppa_amc_disclosure_discovery.py
+      - run: python3 scripts/ppa_amc_disclosure_discovery.py --output /tmp/ppa-amc-disclosure-candidates.json
+      - name: Save review candidates even on partial source failure
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ppa-amc-disclosure-candidates
+          path: /tmp/ppa-amc-disclosure-candidates.json
+          retention-days: 30
+          if-no-files-found: warn
