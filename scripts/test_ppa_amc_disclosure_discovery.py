@@ -1,6 +1,6 @@
 import datetime as dt
 import unittest
-from ppa_amc_disclosure_discovery import candidates, discover, SYMBOLS, bse_rows
+from ppa_amc_disclosure_discovery import candidates, discover, SYMBOLS, bse_rows, issuer_candidates
 
 class DiscoveryTest(unittest.TestCase):
     def setUp(self):
@@ -42,6 +42,19 @@ class DiscoveryTest(unittest.TestCase):
         report = discover(self.end,fail,lambda _:None,alternate)
         self.assertEqual(report["issuers"]["SBIFUNDS"]["source"],"BSE")
         self.assertFalse(report["candidates"][0]["reviewed"])
+
+    def test_issuer_index_never_invents_publication_date(self):
+        html = '<a href="/blob/investor-relations/IR_Documents/Q2-FY27.pdf">Investor Presentation</a><a href="https://other.invalid/bad.pdf">Financial Results</a>'
+        rows = issuer_candidates(html, "ICICIAMC", self.end)
+        self.assertEqual(len(rows), 1)
+        self.assertIsNone(rows[0]["publishedDate"])
+        self.assertFalse(rows[0]["reviewed"])
+        self.assertNotIn("metric", rows[0])
+        def fail(*_):
+            raise ValueError("blocked")
+        report = discover(self.end, fail, lambda _:None, fail, lambda symbol, _: rows if symbol=="ICICIAMC" else [])
+        self.assertEqual(report["issuers"]["ICICIAMC"]["status"],"review_required")
+        self.assertEqual(report["issuers"]["SBIFUNDS"]["status"],"unavailable")
 
 if __name__ == "__main__":
     unittest.main()

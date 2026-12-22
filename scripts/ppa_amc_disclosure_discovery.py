@@ -7,11 +7,20 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from html.parser import HTMLParser
 from pathlib import Path
 
 SYMBOLS = ("SBIFUNDS", "HDFCAMC", "ICICIAMC", "NAM-INDIA", "UTIAMC", "ABSLAMC")
 BSE_CODES = {"SBIFUNDS": "544829", "HDFCAMC": "541729", "ICICIAMC": "544658", "NAM-INDIA": "540767", "UTIAMC": "543238", "ABSLAMC": "543374"}
 HOSTS = {"www.bseindia.com", "bseindia.com", "nsearchives.nseindia.com", "nsearchives.nseindia.in", "www.nseindia.com", "www.nseindia.in", "archives.nseindia.com"}
+ISSUER_PAGES = {
+    "SBIFUNDS": ("https://www.sbimf.com/financial-report", {"www.sbimf.com", "sbimf.com"}),
+    "HDFCAMC": ("https://www.hdfcfund.com/about-us/financial-information/shareholders-presentation", {"www.hdfcfund.com", "hdfcfund.com", "files.hdfcfund.com"}),
+    "ICICIAMC": ("https://www.icicipruamc.com/blob/investor-relations/Investor-Presentation.html", {"www.icicipruamc.com", "icicipruamc.com"}),
+    "NAM-INDIA": ("https://mf.nipponindiaim.com/investor-service/customer-service/nam-india-shareholders-investors", {"mf.nipponindiaim.com"}),
+    "UTIAMC": ("https://www.utimf.com/amc-shareholders/investors-updates-presentations-conference-calls", {"www.utimf.com", "utimf.com"}),
+    "ABSLAMC": ("https://mutualfund.adityabirlacapital.com/shareholders/financials", {"mutualfund.adityabirlacapital.com"}),
+}
 SUBJECT = re.compile(r"investor presentation|earnings presentation|financial results|press release|quarterly results|shareholder presentation", re.I)
 
 def publication_date(value):
@@ -105,6 +114,65 @@ def fetch_bse(symbol, start, end):
         time.sleep(1)
     raise ValueError("BSE pagination limit; incomplete discovery")
 
+class LinkParser(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.link = None
+        self.links = []
+    def handle_starttag(self, tag, attrs):
+        if tag == "a":
+            self.link = [dict(attrs).get("href"), ""]
+    def handle_data(self, data):
+        if self.link:
+            self.link[1] += data
+    def handle_endtag(self, tag):
+        if tag == "a" and self.link:
+            self.links.append(self.link)
+            self.link = None
+
+def issuer_candidates(html, symbol, today, page=None):
+    configured, hosts = ISSUER_PAGES[symbol]
+    page = page or configured
+    parser = LinkParser()
+    parser.feed(html)
+    out = {}
+    for href, label in parser.links:
+        if not href:
+            continue
+        source = urllib.parse.urljoin(page, href)
+        try:
+            url = urllib.parse.urlsplit(source)
+            if (url.scheme != "https" or url.hostname not in hosts or url.username or url.password
+                    or url.port not in (None, 443) or not url.path.lower().endswith(".pdf")):
+                continue
+        except ValueError:
+            continue
+        name = urllib.parse.unquote(url.path).rsplit("/", 1)[-1]
+        text = " ".join((label + " " + name).replace("_", " ").replace("-", " ").split())
+        if not SUBJECT.search(text):
+            continue
+        out[source] = {"symbol": symbol, "publishedDate": None, "discoveredAt": today.isoformat(),
+                       "source": source, "sourceIndex": configured, "subject": text[:160],
+                       "reviewed": False, "status": "review_required"}
+    # A page may link historical reports. Never infer a publication date from
+    # a filename, and do not claim the newest fiscal period was covered.
+    return list(out.values())[:40]
+
+def fetch_issuer(symbol, today):
+    page, hosts = ISSUER_PAGES[symbol]
+    req = urllib.request.Request(page, headers={"Accept": "text/html", "User-Agent": "IgnitedMinds-PPA-disclosure-monitor/1.0"})
+    with urllib.request.urlopen(req, timeout=15) as response:
+        final = urllib.parse.urlsplit(response.geturl())
+        if final.scheme != "https" or final.hostname not in hosts or final.username or final.password:
+            raise ValueError("unexpected issuer response origin")
+        raw = response.read(8 * 1024 * 1024 + 1)
+        if len(raw) > 8 * 1024 * 1024:
+            raise ValueError("oversized issuer response")
+        rows = issuer_candidates(raw.decode("utf-8", errors="replace"), symbol, today, response.geturl())
+        if not rows:
+            raise ValueError("no matching PDF links in public issuer page")
+        return rows
+
 def reason(error):
     if isinstance(error, urllib.error.HTTPError):
         return "HTTP " + str(error.code)
@@ -114,7 +182,7 @@ def reason(error):
         return str(error)[:80]
     return type(error).__name__
 
-def discover(today, get=fetch, pause=time.sleep, fallback=None):
+def discover(today, get=fetch, pause=time.sleep, fallback=None, issuer=None):
     start = today - dt.timedelta(days=120)
     results, status = [], {}
     for i, symbol in enumerate(SYMBOLS):
@@ -134,6 +202,16 @@ def discover(today, get=fetch, pause=time.sleep, fallback=None):
                     status[symbol] = {"status": "ok", "source": "BSE", "candidates": len(rows), "NSE": reason(error)}
                 except (OSError, ValueError, TypeError) as secondary:
                     status[symbol]["BSE"] = reason(secondary)
+            if status[symbol]["status"] == "unavailable" and issuer is not None:
+                pause(1)
+                try:
+                    rows = issuer(symbol, today)
+                    if not rows:
+                        raise ValueError("no issuer filing links")
+                    results.extend(rows)
+                    status[symbol].update({"status": "review_required", "source": "issuer index", "candidates": len(rows)})
+                except (OSError, ValueError, TypeError) as tertiary:
+                    status[symbol]["issuer"] = reason(tertiary)
     return {"asOf": today.isoformat(), "scope": "public filing candidates only; not financial evidence",
             "issuers": status, "candidates": results}
 
@@ -142,7 +220,7 @@ def main():
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
     today = dt.datetime.now(dt.timezone(dt.timedelta(hours=5, minutes=30))).date()
-    report = discover(today, fallback=fetch_bse)
+    report = discover(today, fallback=fetch_bse, issuer=fetch_issuer)
     args.output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print(json.dumps({"issuers": report["issuers"], "total": len(report["candidates"])}))
     return int(any(x["status"] != "ok" for x in report["issuers"].values()))
