@@ -16,7 +16,7 @@ except Exception: raise SystemExit("Invalid authenticated browser state")
 root=Path(sys.argv[1])
 request=json.loads((root/"data/watchlist-requests"/(request_id+".json")).read_text())
 companies=request["companies"]
-if not isinstance(companies,list) or not 1<=len(companies)<=100: raise SystemExit("Invalid company scope")
+if not isinstance(companies,list) or not 1<=len(companies)<=500: raise SystemExit("Invalid company scope")
 pattern=re.compile(r"https://www\.screener\.in/company/(?:[A-Za-z0-9&%-]+|id/[0-9]+)/(?:consolidated/)?")
 for c in companies:
     if not isinstance(c,dict) or not re.fullmatch(r"[A-Z0-9&-]{1,24}",c.get("ticker","")) or not pattern.fullmatch(c.get("url","")): raise SystemExit("Invalid company identity")
@@ -49,7 +49,7 @@ async def main():
     # Retry only unsuccessful retrievals, not legitimately undisclosed ratios.
     # Stay within the workflow lifetime and respect provider access restrictions.
     loop=asyncio.get_running_loop()
-    deadline=loop.time()+24*60
+    deadline=loop.time()+min(65*60,max(24*60,len(companies)*20))
     # Reserve optional research for after the complete core/retry sweep.
     max_attempts=3
     results=[None]*len(companies)
