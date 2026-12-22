@@ -26,7 +26,7 @@ jobs:
       - name: Install Chromium
         run: npx playwright install --with-deps chromium
       - name: Watchlist 95-row fixture and safety regression
-        run: node --test scripts/test-watchlist.mjs
+        run: node --test scripts/test-watchlist.mjs scripts/test-open-positions.mjs scripts/test-watchlist-report.mjs
       - name: Website and Excel read-back
         run: node scripts/test-watchlist-browser.mjs
       - name: Latest US export compatibility regression

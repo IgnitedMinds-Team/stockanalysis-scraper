@@ -80,7 +80,16 @@ jobs:
           umask 077
           log=$(mktemp)
           trap 'rm -f "$log"' EXIT
-          node scripts/run-watchlist.mjs analyze "$GITHUB_WORKSPACE/private-data" "$REQUEST_ID" >"$log" 2>&1 || { echo "No verified report published; private logs withheld"; exit 1; }
+          stage=$(mktemp)
+          trap 'rm -f "$log" "$stage"' EXIT
+          export WATCHLIST_STAGE_FILE="$stage"
+          if ! node scripts/run-watchlist.mjs analyze "$GITHUB_WORKSPACE/private-data" "$REQUEST_ID" >"$log" 2>&1; then
+            case "$(cat "$stage")" in
+              INPUT|FINANCIAL_EVIDENCE|INDIAN_CHARTS|INDIAN_ANALYSIS|US_ANALYSIS|VERIFY_REPORT|WRITE_REPORT) echo "Analysis failed at $(cat "$stage"); private logs withheld";;
+              *) echo "Analysis initialization failed; private logs withheld";;
+            esac
+            exit 1
+          fi
       - name: Publish only private watchlist report and dated history
         working-directory: private-data
         env:
