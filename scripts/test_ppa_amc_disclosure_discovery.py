@@ -1,6 +1,6 @@
 import datetime as dt
 import unittest
-from ppa_amc_disclosure_discovery import candidates, discover, SYMBOLS
+from ppa_amc_disclosure_discovery import candidates, discover, SYMBOLS, bse_rows
 
 class DiscoveryTest(unittest.TestCase):
     def setUp(self):
@@ -30,6 +30,18 @@ class DiscoveryTest(unittest.TestCase):
         self.assertEqual(len(report["candidates"]), 1)
         self.assertEqual(report["issuers"]["HDFCAMC"]["status"], "unavailable")
         self.assertEqual(report["issuers"]["ICICIAMC"]["status"], "unavailable")
+
+    def test_bse_fallback_uses_exact_exchange_code_and_file(self):
+        row = {"SCRIP_CD":544829,"NEWSSUB":"Investor Presentation","NEWS_DT":"2026-10-23T12:00:00","ATTACHMENTNAME":"a.pdf"}
+        data = {"Table":[row,{**row,"SCRIP_CD":123},{**row,"ATTACHMENTNAME":"../bad.pdf"}]}
+        self.assertEqual(len(bse_rows(data,"SBIFUNDS")),1)
+        def fail(*_):
+            raise ValueError("invalid NSE JSON")
+        def alternate(symbol,*_):
+            return bse_rows(data,symbol)
+        report = discover(self.end,fail,lambda _:None,alternate)
+        self.assertEqual(report["issuers"]["SBIFUNDS"]["source"],"BSE")
+        self.assertFalse(report["candidates"][0]["reviewed"])
 
 if __name__ == "__main__":
     unittest.main()

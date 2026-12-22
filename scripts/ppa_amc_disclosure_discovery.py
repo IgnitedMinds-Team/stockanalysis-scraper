@@ -4,12 +4,14 @@ import datetime as dt
 import json
 import re
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
 
 SYMBOLS = ("SBIFUNDS", "HDFCAMC", "ICICIAMC", "NAM-INDIA", "UTIAMC", "ABSLAMC")
-HOSTS = {"nsearchives.nseindia.com", "nsearchives.nseindia.in", "www.nseindia.com", "archives.nseindia.com"}
+BSE_CODES = {"SBIFUNDS": "544829", "HDFCAMC": "541729", "ICICIAMC": "544658", "NAM-INDIA": "540767", "UTIAMC": "543238", "ABSLAMC": "543374"}
+HOSTS = {"www.bseindia.com", "bseindia.com", "nsearchives.nseindia.com", "nsearchives.nseindia.in", "www.nseindia.com", "archives.nseindia.com"}
 SUBJECT = re.compile(r"investor presentation|earnings presentation|financial results|press release|quarterly results|shareholder presentation", re.I)
 
 def publication_date(value):
@@ -49,21 +51,67 @@ def candidates(payload, symbol, start, end):
                        "subject": subject[:160], "reviewed": False, "status": "review_required"}
     return sorted(out.values(), key=lambda row: (row["publishedDate"], row["source"]), reverse=True)
 
+def request_json(url, host):
+    request = urllib.request.Request(url, headers={"Accept": "application/json, text/plain, */*", "User-Agent": "IgnitedMinds-PPA-disclosure-monitor/1.0"})
+    with urllib.request.urlopen(request, timeout=15) as response:
+        final = urllib.parse.urlsplit(response.geturl())
+        if final.scheme != "https" or final.hostname != host:
+            raise ValueError("unexpected response origin")
+        raw = response.read(8 * 1024 * 1024 + 1)
+        if len(raw) > 8 * 1024 * 1024:
+            raise ValueError("oversized response")
+        # Exchanges sometimes label JSON as text/plain. Validate the actual
+        # JSON and schema rather than trusting a MIME type or accepting HTML.
+        return json.loads(raw)
+
 def fetch(symbol, start, end):
     params = urllib.parse.urlencode({"index": "equities", "symbol": symbol,
                                     "from_date": start.strftime("%d-%m-%Y"), "to_date": end.strftime("%d-%m-%Y")})
-    url = "https://www.nseindia.com/api/corporate-announcements?" + params
-    request = urllib.request.Request(url, headers={"Accept": "application/json", "User-Agent": "IgnitedMinds-PPA-disclosure-monitor/1.0"})
-    with urllib.request.urlopen(request, timeout=25) as response:
-        final = urllib.parse.urlsplit(response.geturl())
-        if final.scheme != "https" or final.hostname != "www.nseindia.com" or "json" not in response.headers.get("Content-Type", "").lower():
-            raise ValueError("Unexpected exchange response origin or content type")
-        raw = response.read(8 * 1024 * 1024 + 1)
-        if len(raw) > 8 * 1024 * 1024:
-            raise ValueError("Exchange response exceeds size limit")
-        return json.loads(raw)
+    return request_json("https://www.nseindia.com/api/corporate-announcements?" + params, "www.nseindia.com")
 
-def discover(today, get=fetch, pause=time.sleep):
+def bse_rows(payload, symbol):
+    if not isinstance(payload, dict) or not isinstance(payload.get("Table"), list):
+        raise ValueError("unexpected BSE schema")
+    rows = []
+    code = BSE_CODES[symbol]
+    for row in payload["Table"]:
+        if not isinstance(row, dict) or str(row.get("SCRIP_CD")) != code:
+            continue
+        file = row.get("ATTACHMENTNAME")
+        if not isinstance(file, str) or not re.fullmatch(r"[A-Za-z0-9._-]+\.pdf", file, re.I):
+            continue
+        rows.append({"symbol": symbol, "desc": row.get("NEWSSUB") or row.get("HEADLINE"), "an_dt": row.get("NEWS_DT"),
+                     "attchmntFile": "https://www.bseindia.com/xml-data/corpfiling/AttachLive/" + file})
+    return rows
+
+def fetch_bse(symbol, start, end):
+    out = []
+    seen_pages = set()
+    for page in range(1, 7):
+        params = urllib.parse.urlencode({"pageno": page, "strCat": "-1", "strPrevDate": start.strftime("%Y%m%d"),
+          "strScrip": BSE_CODES[symbol], "strSearch": "P", "strToDate": end.strftime("%Y%m%d"), "strType": "C", "subcategory": "-1"})
+        data = request_json("https://api.bseindia.com/BseIndiaAPI/api/AnnSubCategoryGetData/w?" + params, "api.bseindia.com")
+        rows = bse_rows(data, symbol)
+        out.extend(rows)
+        if not data["Table"]:
+            return out
+        fingerprint = json.dumps(data["Table"], sort_keys=True)
+        if fingerprint in seen_pages:
+            raise ValueError("BSE repeated page; incomplete discovery")
+        seen_pages.add(fingerprint)
+        time.sleep(1)
+    raise ValueError("BSE pagination limit; incomplete discovery")
+
+def reason(error):
+    if isinstance(error, urllib.error.HTTPError):
+        return "HTTP " + str(error.code)
+    if isinstance(error, json.JSONDecodeError):
+        return "invalid JSON response"
+    if isinstance(error, ValueError):
+        return str(error)[:80]
+    return type(error).__name__
+
+def discover(today, get=fetch, pause=time.sleep, fallback=None):
     start = today - dt.timedelta(days=120)
     results, status = [], {}
     for i, symbol in enumerate(SYMBOLS):
@@ -72,9 +120,17 @@ def discover(today, get=fetch, pause=time.sleep):
         try:
             rows = candidates(get(symbol, start, today), symbol, start, today)
             results.extend(rows)
-            status[symbol] = {"status": "ok", "candidates": len(rows)}
+            status[symbol] = {"status": "ok", "source": "NSE", "candidates": len(rows)}
         except (OSError, ValueError, TypeError) as error:
-            status[symbol] = {"status": "unavailable", "reason": type(error).__name__}
+            status[symbol] = {"status": "unavailable", "reason": reason(error)}
+            if fallback is not None:
+                pause(1)
+                try:
+                    rows = candidates(fallback(symbol, start, today), symbol, start, today)
+                    results.extend(rows)
+                    status[symbol] = {"status": "ok", "source": "BSE", "candidates": len(rows), "NSE": reason(error)}
+                except (OSError, ValueError, TypeError) as secondary:
+                    status[symbol]["BSE"] = reason(secondary)
     return {"asOf": today.isoformat(), "scope": "public filing candidates only; not financial evidence",
             "issuers": status, "candidates": results}
 
@@ -83,7 +139,7 @@ def main():
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
     today = dt.datetime.now(dt.timezone(dt.timedelta(hours=5, minutes=30))).date()
-    report = discover(today)
+    report = discover(today, fallback=fetch_bse)
     args.output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print(json.dumps({"issuers": report["issuers"], "total": len(report["candidates"])}))
     return int(any(x["status"] != "ok" for x in report["issuers"].values()))
