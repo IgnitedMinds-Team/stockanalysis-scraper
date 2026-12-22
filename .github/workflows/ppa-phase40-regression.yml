@@ -35,7 +35,7 @@ jobs:
               echo "PASS $(basename "$test")" | tee -a "$GITHUB_STEP_SUMMARY"
             else
               echo "FAIL $(basename "$test")" | tee -a "$GITHUB_STEP_SUMMARY"
-              grep -E '^not ok [0-9]+|^✖' /tmp/ppa40-test.log | head -15 || true
+              cat /tmp/ppa40-test.log
               failed=1
             fi
             rm -f /tmp/ppa40-test.log
@@ -60,4 +60,4 @@ jobs:
           node-version: '24'
       - name: Verify live AMFI expense disclosure
         run: |
-          node --input-type=module -e 'import {fetchAmfiTer} from "./lib/portfolio-amfi-ter.js"; const rows=await fetchAmfiTer("INF277KA1976"); if(!rows.length){console.error("Official AMFI response did not establish a current unambiguous TER.");process.exit(1);} console.log("Verified dated AMFI TER records:",rows.length);'
+          node --input-type=module -e 'import {fetchAmfiTer} from "./lib/portfolio-amfi-ter.js"; const rows=await fetchAmfiTer("INF277KA1976",{fetcher:async(url,options)=>{try {const response=await fetch(url,options); console.log("HTTP",response.status,new URL(url).pathname,response.headers.get("content-type")); const json=await response.clone().json(); console.log("response",Array.isArray(json)?"array":Object.keys(json)); if(Array.isArray(json)) console.log("Tata AMC",JSON.stringify(json.filter(x=>JSON.stringify(x).toLowerCase().includes("tata")))); else if(Array.isArray(json.data)) console.log("Meta",JSON.stringify(json.meta),"Tata Gold ETF rows",JSON.stringify(json.data.filter(x=>JSON.stringify(x).toLowerCase().includes("gold exchange traded")).slice(-4))); return response;}catch(e){console.error("AMFI fetch",e.name,e.message,e.cause?.code);throw e;}}}); if(!rows.length){console.error("Official AMFI response did not establish a current unambiguous TER.");process.exit(1);} console.log("Verified dated AMFI TER records:",rows.length);'
