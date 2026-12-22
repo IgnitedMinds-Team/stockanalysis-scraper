@@ -7,7 +7,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: ppa-phase40-regression
+  group: ppa-phase40-regression-${{ github.sha }}
   cancel-in-progress: true
 jobs:
   regression:
@@ -17,7 +17,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: IgnitedMinds-Team/stockanalysis
-          ref: d9270716c16861599ebf2b558e8b3b6005c4e988
+          ref: e50b06ebe58f7fae3d330df3992157591b588591
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
@@ -52,7 +52,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: IgnitedMinds-Team/stockanalysis
-          ref: d9270716c16861599ebf2b558e8b3b6005c4e988
+          ref: e50b06ebe58f7fae3d330df3992157591b588591
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
