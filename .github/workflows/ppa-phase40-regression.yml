@@ -17,7 +17,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: IgnitedMinds-Team/stockanalysis
-          ref: 028404d18b294cd8d7cbb2893ea5e74dbd28fce8
+          ref: 478eb1734e5b5035df710b2ddae2273ca76b0415
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
@@ -30,7 +30,7 @@ jobs:
         run: |
           set -uo pipefail
           failed=0
-          for test in scripts/test-portfolio-*.mjs scripts/test-ppa-*.mjs research/ppa/*.test.mjs; do
+          for test in scripts/test-portfolio-*.mjs scripts/test-ppa-*.mjs research/ppa/*.test.mjs scripts/test-pre-ipo-research-list.cjs; do
             if node "$test" >/tmp/ppa40-test.log 2>&1; then
               echo "PASS $(basename "$test")" | tee -a "$GITHUB_STEP_SUMMARY"
             else
@@ -52,7 +52,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: IgnitedMinds-Team/stockanalysis
-          ref: 028404d18b294cd8d7cbb2893ea5e74dbd28fce8
+          ref: 478eb1734e5b5035df710b2ddae2273ca76b0415
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
