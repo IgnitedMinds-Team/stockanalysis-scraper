@@ -1,0 +1,47 @@
+name: PPA Phase 41 Consolidated Regression
+on:
+  workflow_dispatch:
+  push:
+    branches: [fix/ppa-phase41-amc-quality]
+    paths: ['.github/workflows/ppa-phase41-regression.yml']
+permissions:
+  contents: read
+concurrency:
+  group: ppa-phase41-regression-${{ github.sha }}
+  cancel-in-progress: true
+jobs:
+  regression:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: IgnitedMinds-Team/stockanalysis
+          ref: 9913386e0465f7062ab50e8f99c43ec0176915da
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - run: npm install --no-save --package-lock=false exceljs@4.4.0 playwright@1.58.2
+      - run: npx playwright install --with-deps chromium
+      - name: PPA complete repository regression
+        shell: bash
+        run: |
+          set -uo pipefail
+          failed=0
+          for test in scripts/test-portfolio-*.mjs scripts/test-ppa-*.mjs research/ppa/*.test.mjs scripts/test-pre-ipo-research-list.cjs; do
+            if node "$test" >/tmp/ppa40-test.log 2>&1; then
+              echo "PASS $(basename "$test")" | tee -a "$GITHUB_STEP_SUMMARY"
+            else
+              echo "FAIL $(basename "$test")" | tee -a "$GITHUB_STEP_SUMMARY"
+              cat /tmp/ppa40-test.log
+              failed=1
+            fi
+            rm -f /tmp/ppa40-test.log
+          done
+          exit "$failed"
+      - name: Synthetic Excel export read-back
+        env:
+          PPA_SYNTHETIC_PREVIEW: '1'
+        run: node scripts/test-ppa-experimental-export.mjs
