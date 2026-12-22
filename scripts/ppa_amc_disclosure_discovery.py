@@ -11,7 +11,7 @@ from pathlib import Path
 
 SYMBOLS = ("SBIFUNDS", "HDFCAMC", "ICICIAMC", "NAM-INDIA", "UTIAMC", "ABSLAMC")
 BSE_CODES = {"SBIFUNDS": "544829", "HDFCAMC": "541729", "ICICIAMC": "544658", "NAM-INDIA": "540767", "UTIAMC": "543238", "ABSLAMC": "543374"}
-HOSTS = {"www.bseindia.com", "bseindia.com", "nsearchives.nseindia.com", "nsearchives.nseindia.in", "www.nseindia.com", "archives.nseindia.com"}
+HOSTS = {"www.bseindia.com", "bseindia.com", "nsearchives.nseindia.com", "nsearchives.nseindia.in", "www.nseindia.com", "www.nseindia.in", "archives.nseindia.com"}
 SUBJECT = re.compile(r"investor presentation|earnings presentation|financial results|press release|quarterly results|shareholder presentation", re.I)
 
 def publication_date(value):
@@ -55,7 +55,7 @@ def request_json(url, host):
     request = urllib.request.Request(url, headers={"Accept": "application/json, text/plain, */*", "User-Agent": "IgnitedMinds-PPA-disclosure-monitor/1.0"})
     with urllib.request.urlopen(request, timeout=15) as response:
         final = urllib.parse.urlsplit(response.geturl())
-        allowed = {"www.nseindia.com", "nseindia.com", "api.nseindia.com"} if host == "www.nseindia.com" else {"api.bseindia.com", "www.bseindia.com", "bseindia.com"}
+        allowed = {"www.nseindia.com", "nseindia.com", "api.nseindia.com", "www.nseindia.in", "nseindia.in"} if host == "www.nseindia.com" else {"api.bseindia.com", "www.bseindia.com", "bseindia.com"}
         if final.scheme != "https" or final.hostname not in allowed or final.username or final.password or final.port not in (None, 443):
             # Report only the origin identifier; never include response bodies,
             # query strings, credentials, or arbitrary server error messages.
