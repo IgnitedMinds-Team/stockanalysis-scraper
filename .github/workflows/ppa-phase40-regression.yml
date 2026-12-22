@@ -17,7 +17,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: IgnitedMinds-Team/stockanalysis
-          ref: 478eb1734e5b5035df710b2ddae2273ca76b0415
+          ref: 55c0f39ec09c9e0310fd7ccae28d4dabc830f599
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
@@ -52,7 +52,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: IgnitedMinds-Team/stockanalysis
-          ref: 478eb1734e5b5035df710b2ddae2273ca76b0415
+          ref: 55c0f39ec09c9e0310fd7ccae28d4dabc830f599
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
@@ -60,4 +60,4 @@ jobs:
           node-version: '24'
       - name: Verify live AMFI expense disclosure
         run: |
-          node --input-type=module -e 'import {fetchAmfiTer} from "./lib/portfolio-amfi-ter.js"; const rows=await fetchAmfiTer("INF277KA1976",{fetcher:async(url,options)=>{try {const response=await fetch(url,options); console.log("HTTP",response.status,new URL(url).pathname,response.headers.get("content-type")); const json=await response.clone().json(); console.log("response",Array.isArray(json)?"array":Object.keys(json)); if(Array.isArray(json)) console.log("Tata AMC",JSON.stringify(json.filter(x=>JSON.stringify(x).toLowerCase().includes("tata")))); else if(Array.isArray(json.data)) console.log("Meta",JSON.stringify(json.meta),"Tata Gold ETF rows",JSON.stringify(json.data.filter(x=>x.NSDLSchemeCode==="TATA/O/O/GET/23/12/0058").slice(-1).map(({Scheme_Name,TER_Date,R_TER,D_TER,R_BER,D_BER})=>({Scheme_Name,TER_Date,R_TER,D_TER,R_BER,D_BER})))); return response;}catch(e){console.error("AMFI fetch",e.name,e.message,e.cause?.code);throw e;}}}); if(!rows.length){console.error("Official AMFI response did not establish a current unambiguous TER.");process.exit(1);} const latest=rows.sort((a,b)=>b.terDate.localeCompare(a.terDate))[0]; if(!Number.isFinite(latest.ter)||latest.ter<=0||rows.filter(r=>r.terDate===latest.terDate).some(r=>r.ter!==latest.ter)){console.error("Conflicting/invalid latest TER");process.exit(1);} console.log("Verified dated AMFI TER records:",rows.length,"Latest:",JSON.stringify(latest));'
+          node --input-type=module -e 'import {fetchAmfiTer} from "./lib/portfolio-amfi-ter.js"; const rows=await fetchAmfiTer("INF277KA1976",{fetcher:async(url,options)=>{try {const response=await fetch(url,options); console.log("HTTP",response.status,new URL(url).pathname,response.headers.get("content-type")); if(!response.ok)return response; const json=await response.clone().json(); console.log("response",Array.isArray(json)?"array":Object.keys(json)); if(Array.isArray(json)) console.log("Tata AMC",JSON.stringify(json.filter(x=>JSON.stringify(x).toLowerCase().includes("tata")))); else if(Array.isArray(json.data)) console.log("Meta",JSON.stringify(json.meta),"Tata Gold ETF rows",JSON.stringify(json.data.filter(x=>x.NSDLSchemeCode==="TATA/O/O/GET/23/12/0058").slice(-1).map(({Scheme_Name,TER_Date,R_TER,D_TER,R_BER,D_BER})=>({Scheme_Name,TER_Date,R_TER,D_TER,R_BER,D_BER})))); return response;}catch(e){console.error("AMFI fetch",e.name,e.message,e.cause?.code);throw e;}}}); if(!rows.length){console.error("Official AMFI response did not establish a current unambiguous TER.");process.exit(1);} const latest=rows.sort((a,b)=>b.terDate.localeCompare(a.terDate))[0]; if(!Number.isFinite(latest.ter)||latest.ter<=0||rows.filter(r=>r.terDate===latest.terDate).some(r=>r.ter!==latest.ter)){console.error("Conflicting/invalid latest TER");process.exit(1);} console.log("Verified dated AMFI TER records:",rows.length,"Latest:",JSON.stringify(latest));'
