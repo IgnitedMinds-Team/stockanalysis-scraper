@@ -1,0 +1,63 @@
+name: PPA Phase 40 Consolidated Regression
+on:
+  workflow_dispatch:
+  push:
+    branches: [fix/ppa-phase40-evidence-based-consolidation]
+    paths: ['.github/workflows/ppa-phase40-regression.yml']
+permissions:
+  contents: read
+concurrency:
+  group: ppa-phase40-regression-${{ github.sha }}
+  cancel-in-progress: true
+jobs:
+  regression:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: IgnitedMinds-Team/stockanalysis
+          ref: 21a9785884c7b90687d3dbad21e7f8c31b226498
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - run: npm install --no-save --package-lock=false exceljs@4.4.0 playwright@1.58.2
+      - run: npx playwright install --with-deps chromium
+      - name: PPA complete repository regression
+        shell: bash
+        run: |
+          set -uo pipefail
+          failed=0
+          for test in scripts/test-portfolio-*.mjs scripts/test-ppa-*.mjs research/ppa/*.test.mjs scripts/test-pre-ipo-research-list.cjs; do
+            if node "$test" >/tmp/ppa40-test.log 2>&1; then
+              echo "PASS $(basename "$test")" | tee -a "$GITHUB_STEP_SUMMARY"
+            else
+              echo "FAIL $(basename "$test")" | tee -a "$GITHUB_STEP_SUMMARY"
+              cat /tmp/ppa40-test.log
+              failed=1
+            fi
+            rm -f /tmp/ppa40-test.log
+          done
+          exit "$failed"
+      - name: Synthetic Excel export read-back
+        env:
+          PPA_SYNTHETIC_PREVIEW: '1'
+        run: node scripts/test-ppa-experimental-export.mjs
+  amfi-smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: IgnitedMinds-Team/stockanalysis
+          ref: 21a9785884c7b90687d3dbad21e7f8c31b226498
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Verify live AMFI expense disclosure
+        run: |
+          node --input-type=module -e 'import {fetchAmfiTer} from "./lib/portfolio-amfi-ter.js"; const rows=await fetchAmfiTer("INF277KA1976",{fetcher:async(url,options)=>{try {const response=await fetch(url,options); console.log("HTTP",response.status,new URL(url).pathname,response.headers.get("content-type"),"retry-after:",response.headers.get("retry-after")); if(!response.ok)return response; const json=await response.clone().json(); console.log("response",Array.isArray(json)?"array":Object.keys(json)); if(Array.isArray(json)) console.log("Tata AMC",JSON.stringify(json.filter(x=>JSON.stringify(x).toLowerCase().includes("tata")))); else if(Array.isArray(json.data)) console.log("Meta",JSON.stringify(json.meta),"Tata Gold ETF rows",JSON.stringify(json.data.filter(x=>x.NSDLSchemeCode==="TATA/O/O/GET/23/12/0058").slice(-1).map(({Scheme_Name,TER_Date,R_TER,D_TER,R_BER,D_BER})=>({Scheme_Name,TER_Date,R_TER,D_TER,R_BER,D_BER})))); return response;}catch(e){console.error("AMFI fetch",e.name,e.message,e.cause?.code);throw e;}}}); if(!rows.length){console.error("Official AMFI response did not establish a current unambiguous TER.");process.exit(1);} const latest=rows.sort((a,b)=>b.terDate.localeCompare(a.terDate))[0]; if(!Number.isFinite(latest.ter)||latest.ter<=0||rows.filter(r=>r.terDate===latest.terDate).some(r=>r.ter!==latest.ter)){console.error("Conflicting/invalid latest TER");process.exit(1);} console.log("Verified dated AMFI TER records:",rows.length,"Latest:",JSON.stringify(latest));'
