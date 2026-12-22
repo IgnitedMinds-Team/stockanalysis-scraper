@@ -55,8 +55,11 @@ def request_json(url, host):
     request = urllib.request.Request(url, headers={"Accept": "application/json, text/plain, */*", "User-Agent": "IgnitedMinds-PPA-disclosure-monitor/1.0"})
     with urllib.request.urlopen(request, timeout=15) as response:
         final = urllib.parse.urlsplit(response.geturl())
-        if final.scheme != "https" or final.hostname != host:
-            raise ValueError("unexpected response origin")
+        allowed = {"www.nseindia.com", "nseindia.com", "api.nseindia.com"} if host == "www.nseindia.com" else {"api.bseindia.com", "www.bseindia.com", "bseindia.com"}
+        if final.scheme != "https" or final.hostname not in allowed or final.username or final.password or final.port not in (None, 443):
+            # Report only the origin identifier; never include response bodies,
+            # query strings, credentials, or arbitrary server error messages.
+            raise ValueError("unexpected response origin: " + str(final.scheme) + "://" + str(final.hostname))
         raw = response.read(8 * 1024 * 1024 + 1)
         if len(raw) > 8 * 1024 * 1024:
             raise ValueError("oversized response")
