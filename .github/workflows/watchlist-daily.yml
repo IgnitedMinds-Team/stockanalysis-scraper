@@ -50,7 +50,7 @@ jobs:
           assert cfg is False or isinstance(cfg,dict) and cfg.get('portfolio-runtime-data') is False
           with open(os.environ['GITHUB_ENV'],'a') as f:f.write('REQUEST_ID='+str(uuid.uuid4())+'\n')
           PY
-      - name: Map 95 rows to verified stock identities
+      - name: Map Open Positions to verified stock identities
         working-directory: app
         run: |
           umask 077
@@ -73,6 +73,8 @@ jobs:
           python scraper/scripts/refresh-watchlist-financials.py private-data >"$log" 2>&1 || echo "Premium collection unavailable; validated fallback will be attempted."
       - name: Analyze and verify conditions
         working-directory: app
+        env:
+          US_GITHUB_DATA_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
         run: |
           rm -f "$GITHUB_WORKSPACE/private-data/data/watchlist/latest.json"
           umask 077
