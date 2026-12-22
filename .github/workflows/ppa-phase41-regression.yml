@@ -17,7 +17,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: IgnitedMinds-Team/stockanalysis
-          ref: 9913386e0465f7062ab50e8f99c43ec0176915da
+          ref: 4dca751de74d4f28cd06530b37b8358315d9be27
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
@@ -31,14 +31,14 @@ jobs:
           set -uo pipefail
           failed=0
           for test in scripts/test-portfolio-*.mjs scripts/test-ppa-*.mjs research/ppa/*.test.mjs scripts/test-pre-ipo-research-list.cjs; do
-            if node "$test" >/tmp/ppa40-test.log 2>&1; then
+            if node "$test" >/tmp/ppa41-test.log 2>&1; then
               echo "PASS $(basename "$test")" | tee -a "$GITHUB_STEP_SUMMARY"
             else
               echo "FAIL $(basename "$test")" | tee -a "$GITHUB_STEP_SUMMARY"
-              cat /tmp/ppa40-test.log
+              cat /tmp/ppa41-test.log
               failed=1
             fi
-            rm -f /tmp/ppa40-test.log
+            rm -f /tmp/ppa41-test.log
           done
           exit "$failed"
       - name: Synthetic Excel export read-back
