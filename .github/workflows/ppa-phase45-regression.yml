@@ -17,7 +17,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: IgnitedMinds-Team/stockanalysis
-          ref: 68935c70a2721ed99ea8ec1976967013f6be41be
+          ref: c7271ac2ef36703078d0298f61e113afc6e4b435
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
@@ -52,7 +52,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: IgnitedMinds-Team/stockanalysis
-          ref: 68935c70a2721ed99ea8ec1976967013f6be41be
+          ref: c7271ac2ef36703078d0298f61e113afc6e4b435
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
@@ -66,7 +66,7 @@ jobs:
           import {fetchAmfiTer} from './lib/portfolio-amfi-ter.js';
           import {fundExpenseEvidence} from './lib/portfolio-phase31.js';
           const isin='INF277KA1976',now=Date.now();
-          const records=await fetchAmfiTer(isin,{now});
+          const records=await fetchAmfiTer(isin,{now,onDiagnostic:event=>console.log('AMFI diagnostic:',JSON.stringify(event))});
           const valid=records.map(record=>fundExpenseEvidence(record,{isin,now})).filter(Boolean).sort((a,b)=>b.terDate.localeCompare(a.terDate));
           assert.ok(valid.length,'Live AMFI exact-scheme TER not retrieved; release gate failed.');
           console.log('Verified live AMFI TER date:',valid[0].terDate,'TER:',valid[0].ter);
