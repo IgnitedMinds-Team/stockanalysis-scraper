@@ -2,7 +2,7 @@ name: PPA Phase 46 Consolidated Regression
 on:
   workflow_dispatch:
   push:
-    branches: [fix/ppa-phase46-sector-evidence]
+    branches: [fix/ppa-phase46-commercial-decisions]
     paths: ['.github/workflows/ppa-phase46-regression.yml']
 permissions:
   contents: read
