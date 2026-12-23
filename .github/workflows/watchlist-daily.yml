@@ -52,6 +52,8 @@ jobs:
           PY
       - name: Map Open Positions to verified stock identities
         working-directory: app
+        env:
+          PRIVATE_REPO_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
         run: |
           umask 077
           log=$(mktemp)
@@ -74,6 +76,7 @@ jobs:
       - name: Analyze and verify conditions
         working-directory: app
         env:
+          PRIVATE_REPO_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
           US_GITHUB_DATA_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
         run: |
           rm -f "$GITHUB_WORKSPACE/private-data/data/watchlist/latest.json"
@@ -115,3 +118,4 @@ jobs:
             sleep "$((attempt * 3))"
           done
           exit 1
+
