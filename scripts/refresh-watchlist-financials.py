@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Read private portfolio request, collect authenticated Screener financials."""
-import asyncio, base64, datetime, json, os, re, sys, urllib.request, urllib.error
+import time, asyncio, base64, datetime, json, os, re, sys, urllib.request, urllib.error
 from pathlib import Path
 from playwright.async_api import async_playwright
 from screener_ratio_parser import parse_ratio_rows
@@ -26,22 +26,27 @@ for c in companies:
     if bse_code is not None and (not isinstance(bse_code,str) or not re.fullmatch(r"[0-9]{6}",bse_code) or not c.get("isin") or slug!=bse_code): raise SystemExit("Invalid BSE company identity")
     if slug!="id" and slug.upper()!=c["ticker"].upper().replace("&","%26") and slug.upper()!=c["ticker"].upper() and slug!=bse_code: raise SystemExit("Company URL mismatch")
 def stamp(): return datetime.datetime.now(datetime.timezone.utc).isoformat()
-def publish_progress(processed, available, failed, records=None, phase='core', research_processed=0):
+last_progress=(None,0)
+def publish_progress(processed, available, failed, phase='core', total=None, force=False):
+    global last_progress
+    total=len(companies) if total is None else total
+    now=time.monotonic()
+    if not force and phase==last_progress[0] and now-last_progress[1]<15:return
+    last_progress=(phase,now)
     token=os.environ.get("PRIVATE_REPO_TOKEN")
     if not token:return
     url="https://api.github.com/repos/IgnitedMinds-Team/stockanalysis/contents/data/watchlist/progress.json"
     headers={"Authorization":"Bearer "+token,"Accept":"application/vnd.github+json","User-Agent":"EquiSightWatchlistProgress","Content-Type":"application/json"}
     try:
         try:
-            with urllib.request.urlopen(urllib.request.Request(url+"?ref=portfolio-runtime-data",headers=headers),timeout=15) as response: sha=json.load(response)["sha"]
+            with urllib.request.urlopen(urllib.request.Request(url+"?ref=portfolio-runtime-data",headers=headers),timeout=8) as response: sha=json.load(response)["sha"]
         except urllib.error.HTTPError as e:
             if e.code!=404:raise
             sha=None
-        payload={"request_id":request_id,"processed":processed,"total":len(companies),"available":available,"failed":failed,"updated_at":stamp(),"phase":phase,"research_processed":research_processed}
-        if records is not None:payload["records"]=[r for r in records if r and r["status"] in ("Available","Partial")]
+        payload={"run_id":os.getenv("GITHUB_RUN_ID"),"run_attempt":os.getenv("GITHUB_RUN_ATTEMPT"),"processed":processed,"total":total,"available":available,"failed":failed,"updated_at":stamp(),"phase":phase}
         body={"message":"Watchlist refresh progress","branch":"portfolio-runtime-data","content":base64.b64encode(json.dumps(payload).encode()).decode()}
         if sha:body["sha"]=sha
-        with urllib.request.urlopen(urllib.request.Request(url,data=json.dumps(body).encode(),headers=headers,method="PUT"),timeout=15):pass
+        with urllib.request.urlopen(urllib.request.Request(url,data=json.dumps(body).encode(),headers=headers,method="PUT"),timeout=8):pass
     except Exception:print("Private progress update unavailable",flush=True)
 from financial_source_policy import financial_source_quality
 
@@ -62,7 +67,7 @@ async def main():
         context=await browser.new_context(storage_state=state)
         while pending and not stopped and loop.time()<deadline and attempt<max_attempts:
             retry=[]
-            for idx in pending:
+            for done,idx in enumerate(pending,1):
                 if loop.time()>=deadline:
                     retry.append(idx)
                     continue
@@ -188,7 +193,7 @@ async def main():
                 if (record["status"]=="Unavailable" and permanent_missing<2) or record["status"]=="Partial" or record.get("financial_source_current") is False:retry.append(idx)
                 available=sum(bool(r) and r["status"] in ("Available","Partial") for r in results)
                 finalized=sum(r is not None for r in results)
-                await asyncio.to_thread(publish_progress,finalized,available,finalized-available,results,phase="core" if attempt==0 else "retry")
+                await asyncio.to_thread(publish_progress,done,available,finalized-available,phase="core" if attempt==0 else "retry_"+str(attempt),total=len(pending),force=done==len(pending))
                 await asyncio.sleep(2.5)
             pending=retry
             attempt+=1
@@ -226,14 +231,15 @@ async def main():
                 finally:
                     await page.close()
                     research_processed+=1
-                    await asyncio.to_thread(publish_progress,len(companies),len(companies),0,results,phase="research",research_processed=research_processed)
+                    await asyncio.to_thread(publish_progress,research_processed,len(companies),0,phase="research",force=research_processed==len(companies))
         await browser.close()
     for idx,c in enumerate(companies):
         if results[idx] is None:results[idx]={"ticker":c["ticker"],"isin":c.get("isin",""),"checked":stamp(),"status":"Unavailable","error":"Provider access unavailable or retry window exhausted"}
     available=sum(r["status"] in ("Available","Partial") for r in results)
-    await asyncio.to_thread(publish_progress,len(companies),available,len(companies)-available,results,phase="publishing",research_processed=research_processed)
+    await asyncio.to_thread(publish_progress,None,available,len(companies)-available,phase="collection_complete",force=True)
     out=root/"data/watchlist-results"/(request_id+".json")
     out.parent.mkdir(parents=True,exist_ok=True)
     out.write_text(json.dumps({"request_id":request_id,"completed_at":stamp(),"total":len(companies),"records":results,"coverage":{"available":available,"unavailable":len(companies)-available,"current":sum(r.get("financial_source_current") is True for r in results),"research_processed":research_processed}},ensure_ascii=False))
 if __name__ == '__main__':
     asyncio.run(main())
+
