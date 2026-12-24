@@ -1,0 +1,68 @@
+name: US Screener - Cross-exchange trailing industry P/E
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish verified benchmark snapshot only (audit-only by default)
+        type: boolean
+        default: false
+        required: true
+permissions:
+  contents: read
+concurrency:
+  group: us-stocks-collection
+  cancel-in-progress: false
+jobs:
+  industry:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: us-private-collection
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: IgnitedMinds-Team/stockanalysis
+          ref: main
+          token: ${{ secrets.US_APP_READ_TOKEN }}
+          persist-credentials: false
+          path: private-app
+      - uses: actions/checkout@v4
+        with:
+          repository: IgnitedMinds-Team/stockanalysis
+          ref: us-stock-data
+          token: ${{ secrets.US_APP_READ_TOKEN }}
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /us-data/v1/index/
+            /us-data/v1/market/
+            /us-data/v1/themes/nasdaq100/
+            /us-data/v1/index.json
+          path: private-data
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Validate and calculate same-basis peer groups
+        run: |
+          cd private-app
+          node --test us-stocks/peer-snapshot.test.js us-stocks/market.test.js us-stocks/nasdaq100-collection.test.js
+          node us-stocks/build-peer-snapshot.mjs ../private-data/us-data/v1
+      - name: Publish only benchmark snapshot
+        if: inputs.publish
+        env:
+          US_GITHUB_DATA_TOKEN: ${{ secrets.US_GITHUB_DATA_TOKEN }}
+        run: |
+          test -n "$US_GITHUB_DATA_TOKEN"
+          file=us-data/v1/themes/nasdaq100/industry-peers.json
+          git -C private-data add -- "$file"
+          files="$(git -C private-data diff --cached --name-only)"
+          test -n "$files" || exit 0
+          test "$files" = "$file"
+          git -C private-data -c user.name='EquiSight collector' -c user.email='actions@users.noreply.github.com' commit -m 'Update cross-exchange trailing industry benchmark'
+          auth="$(printf 'x-access-token:%s' "$US_GITHUB_DATA_TOKEN" | base64 -w0)"
+          echo "::add-mask::$auth"
+          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
+          git -C private-data push origin HEAD:refs/heads/us-stock-data
+      - name: Remove private files
+        if: always()
+        run: rm -rf private-app private-data
