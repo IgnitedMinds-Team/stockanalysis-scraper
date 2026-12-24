@@ -1,0 +1,68 @@
+name: US Screener - NASDAQ 100 Issuer EPS Guidance Refresh
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: us-stocks-collection
+  cancel-in-progress: false
+jobs:
+  guidance:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    environment: us-private-collection
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: IgnitedMinds-Team/stockanalysis
+          ref: main
+          token: ${{ secrets.US_APP_READ_TOKEN }}
+          persist-credentials: false
+          path: private-app
+      - uses: actions/checkout@v4
+        with:
+          repository: IgnitedMinds-Team/stockanalysis
+          ref: us-stock-data
+          token: ${{ secrets.US_APP_READ_TOKEN }}
+          persist-credentials: false
+          sparse-checkout: us-data/v1/themes/nasdaq100
+          path: private-data
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r us_stocks/requirements.txt
+      - run: python -m unittest discover -s us_stocks -p 'test_nasdaq100_guidance.py'
+      - name: Collect issuer-published full-year EPS guidance
+        env:
+          SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
+        run: |
+          test -n "$SEC_USER_AGENT"
+          node --input-type=module -e 'import {NASDAQ100_MEMBERS} from "./private-app/us-stocks/nasdaq100.js";process.stdout.write(JSON.stringify(NASDAQ100_MEMBERS.map(x=>x[0])))' > "$RUNNER_TEMP/nasdaq100-roster.json"
+          python -u us_stocks/nasdaq100_guidance.py private-data/us-data/v1/themes/nasdaq100 "$RUNNER_TEMP/nasdaq100-roster.json"
+      - name: Publish only issuer guidance and theme quote metadata
+        env:
+          US_GITHUB_DATA_TOKEN: ${{ secrets.US_GITHUB_DATA_TOKEN }}
+        run: |
+          test -n "$US_GITHUB_DATA_TOKEN"
+          file=us-data/v1/themes/nasdaq100/issuer-guidance.json
+          market=us-data/v1/themes/nasdaq100/market-verified.json
+          git -C private-data add -- "$file"
+          if test -f "private-data/$market"; then git -C private-data add -- "$market"; fi
+          files="$(git -C private-data diff --cached --name-only)"
+          test -n "$files" || exit 0
+          while IFS= read -r entry; do [[ "$entry" = "$file" || "$entry" = "$market" ]] || exit 1; done <<< "$files"
+          git -C private-data -c user.name='EquiSight collector' -c user.email='actions@users.noreply.github.com' commit -m 'Refresh NASDAQ 100 verified issuer EPS guidance'
+          auth="$(printf 'x-access-token:%s' "$US_GITHUB_DATA_TOKEN" | base64 -w0)"
+          echo "::add-mask::$auth"
+          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
+          git -C private-data push origin HEAD:refs/heads/us-stock-data
+      - name: Remove private files
+        if: always()
+        run: rm -rf private-app private-data "$RUNNER_TEMP/nasdaq100-roster.json"
