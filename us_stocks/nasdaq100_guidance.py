@@ -7,12 +7,12 @@ from html.parser import HTMLParser
 from pathlib import Path
 
 BASE="https://www.sec.gov/Archives/edgar/data/"
-YEAR=re.compile(r"\b(?:full[ -]year|fiscal[ -]year|FY)\s*(20\d{2})\b|\b(20\d{2})\s*(?:full[ -]year|fiscal[ -]year)\b",re.I)
-EXPECT=re.compile(r"\b(?:expect(?:s|ed)?|anticipat(?:e|es|ed)|project(?:s|ed)?|guidance|outlook|forecast(?:s|ed)?)\b",re.I)
-EPS=re.compile(r"\b(?P<basis>non[ -]GAAP|adjusted|GAAP)\s+(?:diluted\s+)?(?:earnings(?:\s*\(loss\))?\s+per\s+(?:diluted\s+)?share|EPS)\b",re.I)
-VALUE=re.compile(r"^\s*(?:is\s+|of\s+|to\s+be\s+|in\s+the\s+range\s+of\s+|range\s+of\s+|approximately\s+|between\s+|from\s+|:|\s)*\s*(?:US\s*\$|\$)\s*(\d+(?:\.\d{1,4})?)(?:\s*(?:to|and|[-–—])\s*(?:US\s*\$|\$)\s*(\d+(?:\.\d{1,4})?))?(?!\d|\.\d)",re.I)
+YEAR=re.compile(r"\b(?:full[ -]year|fiscal(?:[ -]year)?|FY)\s*(20\d{2})\b|\b(20\d{2})\s*(?:full[ -]year|fiscal[ -]year|outlook|guidance|forecast)\b",re.I)
+EXPECT=re.compile(r"\b(?:expect(?:s|ed)?|anticipat(?:e|es|ed)|project(?:s|ed)?|guidance|outlook|forecast(?:s|ed)?|target(?:s|ed)?|reaffirm(?:s|ed)?|rais(?:e|es|ed)|lower(?:s|ed)?)\b",re.I)
+EPS=re.compile(r"\b(?P<basis>non[ -]GAAP|adjusted|GAAP)\s+(?:diluted\s+)?(?:earnings(?:\s*\(loss\))?\s+per\s+(?:diluted\s+)?share|EPS)\b(?:\s*\(EPS\))?",re.I)
+VALUE=re.compile(r"^\s*(?:is\s+|of\s+|to\s+be\s+|to\s+range\s+from\s+|is\s+expected\s+to\s+be\s+|will\s+be\s+|at\s+|in\s+the\s+range\s+of\s+|range\s+of\s+|approximately\s+|between\s+|from\s+|:|\s)*\s*(?:US\s*\$|\$)\s*(\d+(?:\.\d{1,4})?)(?:\s*(?:to|and|[-–—])\s*(?:US\s*\$|\$)\s*(\d+(?:\.\d{1,4})?))?(?!\d|\.\d)",re.I)
 BAD=re.compile(r"\b(?:quarter(?:ly)?|Q[1-4]|three months|previous(?:ly)?|prior guidance|withdraw(?:n|s)?|suspend(?:ed|s)?|not providing)\b",re.I)
-EXHIBIT=re.compile(r"(?:ex(?:hibit)?[-_.]?99|99[-_.]?1|earnings|pressrelease|results|release).+\.html?$",re.I)
+EXHIBIT=re.compile(r"(?:ex(?:hibit)?[-_. ]?99|99[-_.]?1|earnings|press[-_.]?release|results|release).*\.html?$",re.I)
 class Blocks(HTMLParser):
     def __init__(self):super().__init__(convert_charrefs=True);self.parts=[];self.skip=0
     def handle_starttag(self,tag,attrs):
@@ -27,26 +27,44 @@ class Blocks(HTMLParser):
 def extract(html, today, usd_reporting):
     parser=Blocks();parser.feed(html)
     candidates=[]
-    for line in "".join(parser.parts).splitlines():
-        line=" ".join(line.split())
-        if len(line)>1800 or not EXPECT.search(line):continue
+    lines=[" ".join(line.split()) for line in "".join(parser.parts).splitlines()]
+    lines=[line for line in lines if line]
+    context=None
+    for i,line in enumerate(lines):
+        if len(line)>1800:
+            context=None
+            continue
         years={int(v) for m in YEAR.finditer(line) for v in m.groups() if v}
+        explicit=bool(years and EXPECT.search(line))
+        # A standalone short, unambiguous year/guidance heading may establish
+        # context for adjacent table rows. Never carry it across a quarterly
+        # or historical heading, competing year, or unrelated prose.
+        if len(years)==1 and len(line)<100 and explicit and not EPS.search(line) and not BAD.search(line):
+            context=(next(iter(years)),i)
+        if BAD.search(line) or len(years)>1 or (context and years and context[0] not in years):
+            context=None
+        if not explicit:
+            if not context or i-context[1]>5 or years or not EPS.search(line):continue
+            years={context[0]}
         if len(years)!=1:continue
         year=next(iter(years))
         if not today.year<=year<=today.year+2:continue
         for match in EPS.finditer(line):
             before=line[max(0,match.start()-170):match.start()]
             after=line[match.end():match.end()+120]
-            if BAD.search(before) or re.search(r"\b(?:was|were|had|previous)\s+(?:expected|forecast|projected)\b",before,re.I) or not EXPECT.search(before):continue
+            if BAD.search(before) or re.search(r"\b(?:was|were|had|previous)\s+(?:expected|forecast|projected)\b",before,re.I):continue
+            if explicit and not EXPECT.search(before) and not re.search(r"\b(?:is expected|will be|to range from)\b",after,re.I):continue
+            # For heading-based rows, only accept one metric and one complete
+            # value/range. Reject multiple-column comparisons or qualifiers.
+            if not explicit and (len(list(EPS.finditer(line)))!=1 or len(before)>25):continue
             val=VALUE.match(after)
             if not val:continue
-            # Explicit US$ or issuer reporting USD. Do not mix CAD/EUR amounts.
             if not usd_reporting and not re.search(r"US\s*\$",val.group(0),re.I):continue
             low=float(val[1]);high=float(val[2] or val[1])
             if not 0<low<=high<10000:continue
-            # Refuse partial/multiple currency or historical comparators immediately following.
             tail=after[val.end():].lstrip()
-            if re.match(r"(?:from|versus|compared|previously|in the prior|per cent|to|and)\b|[%–—-]",tail,re.I):continue
+            if re.match(r"(?:from|versus|compared|previously|in the prior|per cent|to|and)\b|[%–—-]|(?:US\s*)?\$",tail,re.I):continue
+            if not explicit and tail.strip(" .;,:"):continue
             basis="GAAP" if match["basis"].upper()=="GAAP" else "Adjusted/non-GAAP"
             candidates.append((year,basis,low,high))
     unique=set(candidates)
@@ -77,7 +95,7 @@ def latest_guidance(agent,record,today):
     sub=agent.get(f"https://data.sec.gov/submissions/CIK{cik:010d}.json")
     if int(sub.get("cik",-1))!=cik:return None
     # Require exact current SEC ticker/exchange identity.
-    if identity["ticker"] not in [str(t).upper() for t in sub.get("tickers",[])]:return None
+    if not any(agent.ticker_key(t)==identity["ticker"] and agent.exchange_key(ex)==identity["exchange"] for t,ex in zip(sub.get("tickers",[]),sub.get("exchanges",[]))):return None
     recent=sub.get("filings",{}).get("recent",{})
     items=recent.get("items",[]);checked=0
     for i,(form,published,accession) in enumerate(zip(recent.get("form",[]),recent.get("filingDate",[]),recent.get("accessionNumber",[]))):
@@ -90,9 +108,11 @@ def latest_guidance(agent,record,today):
         index=agent.get(folder+"index.json")
         names=[x.get("name","") for x in index.get("directory",{}).get("item",[]) if isinstance(x,dict)]
         exhibits=[n for n in names if re.fullmatch(r"[A-Za-z0-9_.-]+",n) and EXHIBIT.search(n)]
+        primary=recent.get("primaryDocument",[])
+        if i<len(primary) and re.fullmatch(r"[A-Za-z0-9_.-]+",primary[i]) and primary[i] not in exhibits:exhibits.append(primary[i])
         # Only the newest qualifying release with a verifiable outlook is used.
         candidates=[]
-        for n in exhibits[:4]:
+        for n in exhibits[:8]:
             source=folder+n
             result=extract(agent.get_document(source),today,bool(e.get("annual")))
             if result:candidates.append(dict(result,ticker=identity["ticker"],exchange=identity["exchange"],cik=cik,published=published,source=source))
