@@ -19,7 +19,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: IgnitedMinds-Team/stockanalysis
-          ref: f98b0adeb4795d93a2e3c6644ff3aa639da1d942
+          ref: main
           token: ${{ secrets.US_APP_READ_TOKEN }}
           persist-credentials: false
           path: private-app
@@ -39,9 +39,10 @@ jobs:
           python-version: '3.12'
       - run: pip install -r us_stocks/requirements.txt
       - run: python -m unittest discover -s us_stocks -p 'test_nasdaq100*.py'
+      - run: python -m unittest discover -s us_stocks -p 'test_sec_ownership_recovery.py'
       - name: Validate isolated app valuation and collection regression
         working-directory: private-app
-        run: node --test us-stocks/market.test.js us-stocks/valuation-display.test.js us-stocks/nasdaq100-collection.test.js
+        run: node --test us-stocks/market.test.js us-stocks/valuation-display.test.js us-stocks/nasdaq100-collection.test.js us-stocks/peer-snapshot.test.js us-stocks/analyst-consensus.test.js us-stocks/ownership-13f.test.js us-stocks/sec-ownership-bounds.test.js us-stocks/recovery-display.test.js
       - name: Collect 93 issuer financials, precision, ownership, qualitative evidence, guidance and verified quotes
         env:
           SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
@@ -88,6 +89,12 @@ jobs:
             ...Object.fromEntries(direct.map(k=>[k,count(r=>Number.isFinite(r[k]))])),
             qualitative_evidence:Object.fromEntries(['competitive_advantage','investments','order_book','news','sentiment'].map(k=>[k,count(r=>!!r.qualitative?.[k]?.source)])),
             qualitative_reviewed:Object.fromEntries(['competitive_advantage','investments','order_book','news','sentiment'].map(k=>[k,count(r=>r.qualitative?.[k]?.verified===true)]))};
+          coverage.roce_display=count(r=>Number.isFinite(r.latest?.roce)||r.issuer_type==='other'&&Number.isFinite(r.latest?.operating_return_on_capital));
+          coverage.peg_display=count(r=>Number.isFinite(r.peg)||Number.isFinite(r.forecast_peg_1y));
+          coverage.institutional_evidence=count(r=>Number.isFinite(r.institutional_holding)||!!r.institutional_holding_bound||Number.isFinite(r.institutional_13f_shares));
+          coverage.insider_evidence=count(r=>Number.isFinite(r.insider_holding)||!!r.insider_holding_bound);
+          coverage.institutional_13f_pct=count(r=>Number.isFinite(r.institutional_13f_pct));
+          coverage.gaps=Object.fromEntries([...core,...direct].map(k=>[k,rows.filter(r=>!Number.isFinite(core.includes(k)?r.latest?.[k]:r[k])).map(r=>({ticker:r.ticker,reason:r[k+'_recovery_reason']||r.security_recovery_reason||'reported_metric_not_verified'}))]));
           console.log('NASDAQ100_COVERAGE '+JSON.stringify(coverage));
           assert.equal(coverage.verified,93);
           JS
