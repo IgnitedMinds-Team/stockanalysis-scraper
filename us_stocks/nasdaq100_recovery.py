@@ -9,6 +9,8 @@ from nasdaq100_market import collect_target_market
 from edgar import Edgar
 from precision import collect_precision
 from sec_research import collect as collect_research
+from nasdaq100_cover_recovery import recover_cover_shares
+from nasdaq100_inline_financials import recover_annual
 
 def stamp():return datetime.now(timezone.utc).isoformat()
 def merge_periods(old,new,limit):
@@ -47,6 +49,17 @@ def enrich(record,agent,research_fn=collect_research,precision_fn=collect_precis
             if isinstance(f,dict):observations[(f.get("tag"),f.get("end"),f.get("filed"),f.get("value"))]=f
         # Keep conflicts, never silently resolve differing share counts.
         newm["share_observations"]=sorted(observations.values(),key=lambda f:(f.get("end",""),f.get("filed","")),reverse=True)[:96]
+    # Only recover a current undimensioned issuer-wide cover count for plain
+    # single-listed equity. Class securities require a separate class proof.
+    if newm.get("single_listed_security") is True and not newm.get("shares_ambiguous"):
+        latest=newm.get("shares_outstanding") or {}
+        if latest.get("end","")<(date.today()-timedelta(days=100)).isoformat() and getattr(agent,"last_submissions",None):
+            covered=recover_cover_shares(agent,int(prior["cik"]),identity["ticker"],agent.last_submissions)
+            if covered:
+                newm["share_observations"]=[covered,*newm.get("share_observations",[])][:96]
+                newm["shares_outstanding"]=covered
+    if getattr(agent,"last_submissions",None):
+        recover_annual(agent,merged,agent.last_submissions)
     currency="USD"
     periods=merged["annual"]
     if not periods and len(native)==1:

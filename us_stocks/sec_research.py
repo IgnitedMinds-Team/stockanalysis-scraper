@@ -56,7 +56,7 @@ def parse_document(html,filing,single_security):
     # One explicit aggregate row and one exact percentage. Never add disclosed
     # large holders or treat 13F coverage as total institutional ownership.
     labels={
-      "insider_holding":re.compile(r"^(?:all\s+)?(?:directors,? and (?:executive )?officers|(?:executive )?officers and directors|directors and named executive officers)(?:\s+as a group|\s*\(as a group\))(?:\s*\([^)]*\))?$",re.I),
+      "insider_holding":re.compile(r"^(?:all\s+)?(?:current\s+)?(?:directors,? and (?:current |named )?(?:executive )?officers|(?:current |named )?(?:executive )?officers and directors)(?:\s+as a group|\s*\(as a group\))?$",re.I),
       "institutional_holding":re.compile(r"^(?:total institutional ownership|all institutional investors(?: as a group)?|institutional (?:investors|shareholders|holders) as a group)$",re.I)}
     if filing["form"] in {"DEF 14A","10-K","10-K/A","20-F","40-F"} and single_security:
         for k,pattern in labels.items():
@@ -65,10 +65,18 @@ def parse_document(html,filing,single_security):
                 row=[v for v in row if v]
                 if not row:continue
                 label=clean(re.sub(r"\s*\((?:\d+|\d+ (?:persons|individuals|people)|[a-z])\)\s*", " ",row[0],flags=re.I))
+                label=clean(re.sub(r"\s*[¹²³⁴⁵⁶⁷⁸⁹⁰]+$", "",label))
                 if not pattern.fullmatch(label):continue
                 raw=clean(" ".join(row[1:]))
                 tokens=re.findall(r"(?<![\d.<≥≤~])\b(\d{1,3}(?:\.\d+)?)\s*%",raw)
-                # Refuse <1%, multiple percentage columns and qualified values.
+                # Preserve exact reported inequalities separately, never replace
+                # them with an invented numerical percentage. Only one percentage
+                # token and no voting-power interpretation.
+                bound=re.search(r"(?:<|less than)\s*(\d{1,3}(?:\.\d+)?)\s*%",raw,re.I)
+                if bound and len(re.findall("%",raw))==1 and 0<float(bound[1])<=100 and not re.search(r"voting|float|approximately|about",raw,re.I):
+                    found.append({"value":None,"bound":"lt","upper":float(bound[1]),"source":filing["source"],"filed":filing["filed"],"form":filing["form"],"basis":"Issuer-disclosed aggregate beneficial ownership (%)","excerpt":clean(" | ".join(row))[:500]})
+                    continue
+                # Refuse multiple percentage columns and qualified values.
                 if len(tokens)!=1 or len(re.findall("%",raw))!=1 or re.search(r"[<>~≤≥]|\b(?:less than|approximately|about)\b",raw,re.I):continue
                 val=float(tokens[0])
                 if 0<=val<=100:
@@ -90,7 +98,7 @@ def parse_document(html,filing,single_security):
                             record["ownership_as_of"]=observed.isoformat()
                         except ValueError:continue
                     found.append(record)
-            if len({v["value"] for v in found})==1:ownership[k]=next((v for v in found if v.get("ownership_as_of")),found[0])
+            if len({(v["value"],v.get("bound"),v.get("upper")) for v in found})==1:ownership[k]=next((v for v in found if v.get("ownership_as_of")),found[0])
     patterns={
       "competitive_advantage":r"\b(?:competitive advantages?|competitive strengths|market position|market share|barriers to entry|exclusive license|patent portfolio)\b",
       "investments":r"\b(?:capital expenditures?|capital spending|capital investments?|acquisition of|investment in)\b",
@@ -139,3 +147,4 @@ def collect(edgar,cik,ticker,exchange,single_security,sub=None,priority=False):
             failures.append({"form":f["form"],"error_type":type(exc).__name__})
     return {"version":1,"cik":cik,"ticker":ticker,"exchange":exchange,"status":"partial" if failures else "ok","collected_at":datetime.now(timezone.utc).isoformat(),
       "ownership":ownership,"ownership_history":history,"excerpts":excerpts,"filings":fs[:20],"document_failures":failures}
+
