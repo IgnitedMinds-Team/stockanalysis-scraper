@@ -25,6 +25,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Install existing US collection dependencies
+        run: python -m pip install -r us_stocks/requirements.txt
+      - name: Verify SEC client import before live collection
+        run: PYTHONPATH=us_stocks python -c 'from edgar import Edgar'
       - run: python -m unittest discover -s us_stocks -p 'test*fin*hub*.py'
       - name: Require reviewed usage rights before live requests
         env:
