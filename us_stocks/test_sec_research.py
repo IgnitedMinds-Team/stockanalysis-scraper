@@ -10,8 +10,14 @@ class Research(unittest.TestCase):
         self.assertEqual(o["insider_holding"]["value"],3.5)
         self.assertNotIn("institutional_holding",o)
         self.assertEqual(parse_document(html,self.f,False)[0],{})
-    def test_ambiguous_and_inequality_withheld(self):
-        for value in ["&lt;1%","1% 2%","approximately 2%"]:
+    def test_explicit_inequality_preserved_as_bound(self):
+        html="<tr><td>All directors and executive officers as a group</td><td>&lt;1%</td></tr>"
+        o,_=parse_document(html,self.f,True)
+        self.assertIsNone(o["insider_holding"]["value"])
+        self.assertEqual(o["insider_holding"]["bound"],"lt")
+        self.assertEqual(o["insider_holding"]["upper"],1)
+    def test_ambiguous_ownership_withheld(self):
+        for value in ["1% 2%","approximately 2%"]:
             html=f"<tr><td>All directors and executive officers as a group</td><td>{value}</td></tr>"
             self.assertEqual(parse_document(html,self.f,True)[0],{})
     def test_filing_excerpts_not_assessments(self):

@@ -1,0 +1,85 @@
+name: US Screener - NASDAQ 93 Finnhub recovery
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish validated licensed snapshot (explicit approval required)
+        type: boolean
+        default: false
+        required: true
+permissions:
+  contents: read
+concurrency:
+  group: us-stocks-collection
+  cancel-in-progress: false
+jobs:
+  recovery:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: us-private-collection
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m unittest discover -s us_stocks -p 'test*fin*hub*.py'
+      - name: Require reviewed usage rights before live requests
+        env:
+          US_FINNHUB_PERMISSION_REF: ${{ vars.US_FINNHUB_PERMISSION_REF }}
+        run: test -n "$US_FINNHUB_PERMISSION_REF"
+      - uses: actions/checkout@v4
+        with:
+          repository: IgnitedMinds-Team/stockanalysis
+          ref: main
+          token: ${{ secrets.US_APP_READ_TOKEN }}
+          persist-credentials: false
+          path: private-app
+      - uses: actions/checkout@v4
+        with:
+          repository: IgnitedMinds-Team/stockanalysis
+          ref: us-stock-data
+          token: ${{ secrets.US_APP_READ_TOKEN }}
+          persist-credentials: false
+          sparse-checkout: us-data/v1/themes/nasdaq100
+          path: private-data
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Collect exact 93-stock roster and report validated coverage
+        env:
+          FINNHUB_API_KEY: ${{ secrets.FINNHUB_API_KEY }}
+          US_FINNHUB_PERMISSION_REF: ${{ vars.US_FINNHUB_PERMISSION_REF }}
+          PUBLISH: ${{ inputs.publish }}
+        run: |
+          node --input-type=module -e 'import {NASDAQ100_MEMBERS} from "./private-app/us-stocks/nasdaq100.js";process.stdout.write(JSON.stringify(NASDAQ100_MEMBERS.map(x=>x[0])))' > "$RUNNER_TEMP/nasdaq100-roster.json"
+          mode=audit
+          if [ "$PUBLISH" = true ]; then mode=stage; fi
+          python -u us_stocks/nasdaq100_finnhub.py private-data/us-data/v1/themes/nasdaq100 "$RUNNER_TEMP/nasdaq100-roster.json" "$mode"
+      - name: Validate staged snapshot with website consumer
+        if: inputs.publish
+        env:
+          US_FINNHUB_PERMISSION_REF: ${{ vars.US_FINNHUB_PERMISSION_REF }}
+        run: |
+          cd private-app
+          node --test us-stocks/finnhub.test.js
+          node --input-type=module -e 'import fs from "node:fs";import {finnhubIndex} from "./us-stocks/finnhub.js";const s=JSON.parse(fs.readFileSync("../private-data/us-data/v1/themes/nasdaq100/finnhub-market.json"));if(!finnhubIndex(s,Date.now()).size)throw Error("No validated consumer records")'
+      - name: Publish only approved Finnhub snapshot
+        if: inputs.publish
+        env:
+          US_GITHUB_DATA_TOKEN: ${{ secrets.US_GITHUB_DATA_TOKEN }}
+        run: |
+          test -n "$US_GITHUB_DATA_TOKEN"
+          file=us-data/v1/themes/nasdaq100/finnhub-market.json
+          git -C private-data add -- "$file"
+          test "$(git -C private-data diff --cached --name-only)" = "$file"
+          git -C private-data -c user.name='EquiSight collector' -c user.email='actions@users.noreply.github.com' commit -m 'Update licensed Finnhub snapshot'
+          auth="$(printf 'x-access-token:%s' "$US_GITHUB_DATA_TOKEN" | base64 -w0)"
+          echo "::add-mask::$auth"
+          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
+          git -C private-data push origin HEAD:refs/heads/us-stock-data
+      - name: Clean private files
+        if: always()
+        run: rm -rf private-app private-data "$RUNNER_TEMP/nasdaq100-roster.json"
