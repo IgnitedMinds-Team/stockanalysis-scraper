@@ -16,7 +16,7 @@ jobs:
   recovery:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 55
     environment: us-private-collection
     steps:
       - uses: actions/checkout@v4
@@ -43,21 +43,28 @@ jobs:
           ref: us-stock-data
           token: ${{ secrets.US_APP_READ_TOKEN }}
           persist-credentials: false
-          sparse-checkout: us-data/v1/themes/nasdaq100
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /us-data/v1/index/
+            /us-data/v1/index.json
+            /us-data/v1/market/
+            /us-data/v1/themes/nasdaq100/
           path: private-data
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
       - name: Collect exact 93-stock roster and report validated coverage
         env:
+          SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
           FINNHUB_API_KEY: ${{ secrets.FINNHUB_API_KEY }}
           US_FINNHUB_PERMISSION_REF: ${{ vars.US_FINNHUB_PERMISSION_REF }}
           PUBLISH: ${{ inputs.publish }}
         run: |
           node --input-type=module -e 'import {NASDAQ100_MEMBERS} from "./private-app/us-stocks/nasdaq100.js";process.stdout.write(JSON.stringify(NASDAQ100_MEMBERS.map(x=>x[0])))' > "$RUNNER_TEMP/nasdaq100-roster.json"
+          node private-app/us-stocks/build-finnhub-peer-candidates.mjs private-data/us-data/v1 "$RUNNER_TEMP/finnhub-peers.json"
           mode=audit
           if [ "$PUBLISH" = true ]; then mode=stage; fi
-          python -u us_stocks/nasdaq100_finnhub.py private-data/us-data/v1/themes/nasdaq100 "$RUNNER_TEMP/nasdaq100-roster.json" "$mode"
+          python -u us_stocks/nasdaq100_finnhub.py private-data/us-data/v1/themes/nasdaq100 "$RUNNER_TEMP/nasdaq100-roster.json" "$mode" "$RUNNER_TEMP/finnhub-peers.json"
       - name: Validate staged snapshot with website consumer
         if: inputs.publish
         env:
@@ -65,7 +72,7 @@ jobs:
         run: |
           cd private-app
           node --test us-stocks/finnhub.test.js
-          node --input-type=module -e 'import fs from "node:fs";import {finnhubIndex} from "./us-stocks/finnhub.js";const s=JSON.parse(fs.readFileSync("../private-data/us-data/v1/themes/nasdaq100/finnhub-market.json"));if(!finnhubIndex(s,Date.now()).size)throw Error("No validated consumer records")'
+          node --input-type=module -e 'import fs from "node:fs";import {finnhubIndex,finnhubPeerIndex} from "./us-stocks/finnhub.js";const s=JSON.parse(fs.readFileSync("../private-data/us-data/v1/themes/nasdaq100/finnhub-market.json"));if(!finnhubIndex(s,Date.now()).size)throw Error("No validated consumer records");finnhubPeerIndex(s,Date.now())'
       - name: Publish only approved Finnhub snapshot
         if: inputs.publish
         env:
@@ -82,4 +89,4 @@ jobs:
           git -C private-data push origin HEAD:refs/heads/us-stock-data
       - name: Clean private files
         if: always()
-        run: rm -rf private-app private-data "$RUNNER_TEMP/nasdaq100-roster.json"
+        run: rm -rf private-app private-data "$RUNNER_TEMP/nasdaq100-roster.json" "$RUNNER_TEMP/finnhub-peers.json"
