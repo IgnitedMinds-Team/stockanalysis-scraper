@@ -146,11 +146,21 @@ def quarter_denominator(r,period,security_name):
     latest=max(x['filed'] for x in valid)
     facts=[x for x in valid if x['filed']==latest]
     if len({x['value'] for x in facts})!=1:return None
+    # Reject materially contradictory same-quarter facts across tags, even if a later filing appeared.
+    # A new exact restatement within one tag may replace an older observation.
+    for tag in {x['tag'] for x in valid}:
+        tagged=[x for x in valid if x['tag']==tag]
+        recent=max(x['filed'] for x in tagged)
+        if {x['value'] for x in tagged if x['filed']==recent}!={facts[0]['value']}:return None
     return facts[0]
 def main(root,approved_path):
     import requests
     root=Path(root);records=roster(root,json.loads(Path(approved_path).read_text()))
     market=json.loads((root/'manifest.json').read_text())['market']
+    verified_path=root/'market-verified.json'
+    if verified_path.exists():
+        checked=json.loads(verified_path.read_text())
+        if checked.get('split_checked') is True and checked.get('as_of','')>=market.get('as_of',''):market=checked
     names={q['ticker']:q['security_name'] for q in market['records']}
     with requests.Session() as session,tempfile.TemporaryDirectory() as work:
         filepath=Path(work)/'13f.zip';url=latest_download(session,os.environ['SEC_USER_AGENT'],filepath)
