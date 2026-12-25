@@ -3,6 +3,7 @@ Only normalized, dated data is staged; logs contain aggregate counts, no values.
 """
 import json
 import os
+import re
 import sys
 import tempfile
 from datetime import datetime, timezone
@@ -26,8 +27,8 @@ def identity(record):
     i=record["identity"]
     e=record.get("result",{}).get("sec_evidence") or {}
     cik=str(e.get("cik",""))
-    if (i.get("exchange") != "NASDAQ" or e.get("status") != "ok"
-        or e.get("ticker") != i["ticker"] or e.get("exchange") != "NASDAQ"
+    if (i.get("exchange") not in {"NASDAQ","NYSE"} or e.get("status") != "ok"
+        or e.get("ticker") != i["ticker"] or e.get("exchange") != i["exchange"]
         or not cik.isdigit() or int(cik)<1):
         return None
     return int(cik)
@@ -36,8 +37,14 @@ def normalize(record,responses,now):
     t=record["identity"]["ticker"]
     cik=identity(record)
     p,m,q=(object_or_empty(responses[k][1]) if responses[k][0]=="ok" else {} for k in CORE)
-    if not cik or p.get("ticker")!=t or p.get("currency")!="USD" or "NASDAQ" not in str(p.get("exchange","")).upper() or p.get("error"):
-        return None,"identity_unverified"
+    if not cik:return None,"sec_identity_unverified"
+    if not p or p.get("error"):return None,"profile_missing"
+    if p.get("ticker")!=t:return None,"profile_ticker_mismatch"
+    if p.get("currency")!="USD":return None,"profile_currency_mismatch"
+    ex=record["identity"]["exchange"]
+    label=str(p.get("exchange","")).strip().upper()
+    if not (re.fullmatch(r"NASDAQ(?:[ -].*)?",label) if ex=="NASDAQ" else label in {"NYSE","NEW YORK STOCK EXCHANGE","NYSE - NEW YORK STOCK EXCHANGE","NEW YORK STOCK EXCHANGE, INC."}):
+        return None,"profile_exchange_mismatch"
     if m.get("symbol")!=t or m.get("error") or q.get("error"):
         return None,"metrics_or_quote_unverified"
     metrics=object_or_empty(m.get("metric"))
@@ -57,19 +64,19 @@ def normalize(record,responses,now):
     pe=value(metrics,"peTTM",positive)
     eps=value(metrics,"epsTTM")
     if not positive(eps) or not positive(pe) or abs(pe/(close/eps)-1)>.05:pe=None
-    return {"ticker":t,"exchange":"NASDAQ","cik":cik,"currency":"USD",
+    return {"ticker":t,"exchange":ex,"cik":cik,"currency":"USD",
             "quote_at":stamp.isoformat(),"close":close,"market_cap":cap,"shares_outstanding":shares,
             "trailing_pe":pe,"eps_ttm":eps,"forward_pe":value(metrics,"forwardPE",positive),
             "peg_ttm":value(metrics,"pegTTM",positive),
             "debt_to_equity":value(metrics,"totalDebt/totalEquityAnnual",lambda x:numeric(x) and x>=0),
             "opm_annual":value(metrics,"operatingMarginAnnual"),"roe_ttm":value(metrics,"roeTTM")},"ok"
 
-def collect(client,records,permission,now,stage=None):
+def collect(client,records,permission,now,stage=None,peer_candidates=(),identity_probe=None):
     if not permission or not permission.strip():
         raise ValueError("Reviewed Finnhub usage permission required before collection")
-    if len(records)!=93 or len({r["identity"]["ticker"] for r in records})!=93:
+    if len(records)!=93 or len({r["identity"]["ticker"] for r in records})!=93 or any(r["identity"]["exchange"]!="NASDAQ" for r in records):
         raise ValueError("Exact 93-stock roster required")
-    rows=[];states={};coverage={k:0 for k in FIELDS}
+    rows=[];states={};identity_diagnostics={};coverage={k:0 for k in FIELDS}
     for r in records:
         if not identity(r):
             state="sec_identity_unverified"; row=None
@@ -81,6 +88,9 @@ def collect(client,records,permission,now,stage=None):
                     raise RuntimeError("Finnhub core request denied or rate limited; no snapshot staged")
                 responses[endpoint]=response
             row,state=normalize(r,responses,now() if callable(now) else now)
+        if not row and identity_probe:
+            try:identity_diagnostics[r["identity"]["ticker"]]={"provider":state,"sec":identity_probe(r)}
+            except Exception:identity_diagnostics[r["identity"]["ticker"]]={"provider":state,"sec":"verification_error"}
         states[state]=states.get(state,0)+1
         if row:
             rows.append(row)
@@ -88,10 +98,13 @@ def collect(client,records,permission,now,stage=None):
     summary={"tested":len(records),"verified":len(rows),"states":states,"validated_fields":coverage}
     print("FINNHUB_93_COVERAGE",json.dumps(summary),flush=True)
     if not rows:raise RuntimeError("No validated Finnhub rows")
+    if identity_diagnostics:print("FINNHUB_IDENTITY_DIAGNOSTICS",json.dumps(identity_diagnostics),flush=True)
+    peers=collect_peers(client,peer_candidates,now,{r["identity"]["ticker"] for r in records})
+    print("FINNHUB_PEER_COVERAGE",json.dumps({"tested":len(peer_candidates),"verified":len(peers)}),flush=True)
     if stage is not None:
         now=now() if callable(now) else now
         snapshot={"version":1,"source":SOURCE,"permission_ref":permission,
-                  "collected_at":now.isoformat(),"roster_size":93,"records":rows}
+                  "collected_at":now.isoformat(),"roster_size":93,"records":rows,"peer_records":peers}
         path=Path(stage)/"finnhub-market.json"
         if path.exists():
             old=json.loads(path.read_text())
@@ -107,14 +120,46 @@ def collect(client,records,permission,now,stage=None):
             finally:tmp.unlink(missing_ok=True)
     return summary
 
-def main(root,approved_path,mode="audit"):
+def collect_peers(client,candidates,now,roster_tickers):
+    if len(candidates)>240:raise ValueError("Too many peer candidates")
+    seen=set();rows=[]
+    for p in candidates:
+        t,ex,cik, sic=p["ticker"],p["exchange"],p["cik"],p["sic"]
+        if t in roster_tickers or (ex,t) in seen or ex not in {"NASDAQ","NYSE"} or not re.fullmatch(r"[A-Z0-9][A-Z0-9.-]{0,15}",t) or type(cik) is not int or cik<=0 or not re.fullmatch(r"\d{4}",sic) or not positive(p["independent_close"]):raise ValueError("Invalid peer candidate")
+        seen.add((ex,t))
+        record={"identity":{"ticker":t,"exchange":ex},"result":{"sec_evidence":{"status":"ok","ticker":t,"exchange":ex,"cik":cik}}}
+        responses={}
+        for endpoint in CORE:
+            response=client.get(endpoint,t)
+            if response[0] in ("authentication_failed","rate_limited","not_entitled"):raise RuntimeError("Finnhub peer request denied; no snapshot staged")
+            responses[endpoint]=response
+        r,_=normalize(record,responses,now() if callable(now) else now)
+        if r and r["trailing_pe"] and r["quote_at"][:10]==p["independent_as_of"] and abs(r["close"]/p["independent_close"]-1)<=.005:
+            rows.append({**p,"quote_at":r["quote_at"],"close":r["close"],"eps_ttm":r["eps_ttm"],"trailing_pe":r["trailing_pe"]})
+    return rows
+
+def sec_probe(agent,record):
+    cik=identity(record);t=record["identity"]["ticker"]
+    if not cik:return "stored_identity_unverified"
+    sub=agent.get(f"https://data.sec.gov/submissions/CIK{cik:010d}.json")
+    if int(sub.get("cik",-1))!=cik:return "cik_conflict"
+    exchanges={agent.exchange_key(e) for s,e in zip(sub.get("tickers",[]),sub.get("exchanges",[])) if agent.ticker_key(s)==t}
+    return "nasdaq_confirmed" if exchanges=={"NASDAQ"} else "listing_exchange_conflict" if exchanges else "ticker_not_confirmed"
+
+def main(root,approved_path,mode="audit",peer_path=None):
     permission=os.environ.get("US_FINNHUB_PERMISSION_REF","").strip()
     if not permission:raise SystemExit("Reviewed Finnhub usage permission required; no API called")
     if mode not in ("audit","stage"):raise SystemExit("Invalid mode")
     records=roster(Path(root),json.loads(Path(approved_path).read_text()))
     # Capture start, then permit quotes obtained during the run, without using future dates.
     # Current UTC is sampled per request at normalization time via the supplied clock.
-    return collect(Client(os.environ.get("FINNHUB_API_KEY")),records,permission,lambda:datetime.now(timezone.utc),root if mode=="stage" else None)
+    peers=json.loads(Path(peer_path).read_text()) if peer_path else []
+    probe=None
+    if os.environ.get("SEC_USER_AGENT"):
+        from edgar import Edgar
+        agent=Edgar(os.environ["SEC_USER_AGENT"])
+        probe=lambda r:sec_probe(agent,r)
+    return collect(Client(os.environ.get("FINNHUB_API_KEY")),records,permission,lambda:datetime.now(timezone.utc),root if mode=="stage" else None,peers,probe)
 
 if __name__=="__main__":
     main(*sys.argv[1:])
