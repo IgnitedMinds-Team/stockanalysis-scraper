@@ -1,0 +1,26 @@
+name: US Screener - Finnhub 10 Stock Feasibility Pilot
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: us-finnhub-feasibility
+  cancel-in-progress: false
+jobs:
+  audit:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Run isolated regression
+        run: python -m unittest discover -s us_stocks -p test_finnhub_pilot.py
+      - name: Evaluate official endpoints (read-only; no storage or publication)
+        env:
+          FINNHUB_API_KEY: ${{ secrets.FINNHUB_API_KEY }}
+        run: python -u us_stocks/finnhub_pilot.py
