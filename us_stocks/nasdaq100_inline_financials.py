@@ -48,9 +48,10 @@ class Facts(HTMLParser):
   if tag=='xbrli:context':self.context=None
   if tag=='xbrli:unitdenominator':self.denominator=False
   if tag=='xbrli:unit':self.unit=None
-def extract_annual(html,cik,filing):
+def _extract_periods(html,cik,filing,quarterly=False):
  source=filing.get('source','');m=re.fullmatch(r'https://www\.sec\.gov/Archives/edgar/data/'+str(cik)+r'/(\d{18})/[A-Za-z0-9_.-]+',source)
- if filing.get('form') not in {'10-K','10-K/A'} or not m:return {}
+ forms={'10-K','10-K/A','10-Q','10-Q/A'} if quarterly else {'10-K','10-K/A'}
+ if filing.get('form') not in forms or not m:return {}
  filed=date.fromisoformat(filing['filed']);acc=m[1];accession=acc[:10]+'-'+acc[10:12]+'-'+acc[12:]
  parser=Facts();parser.feed(html);candidates=defaultdict(list)
  for attrs,raw in parser.facts:
@@ -59,6 +60,7 @@ def extract_annual(html,cik,filing):
   label,tag=TAG_TO_LABEL[name.split(':')[-1]];ctx=parser.contexts.get(attrs.get('contextref'),{});unit=parser.units.get(attrs.get('unitref'),{})
   if ctx.get('dimension') or ctx.get('scheme')!='http://www.sec.gov/CIK' or not ctx.get('identifier','').isdigit() or int(ctx['identifier'])!=int(cik):continue
   eps=label in {'Diluted EPS','Basic EPS'}
+  if quarterly and not eps:continue
   if unit!={'numerator':['iso4217:usd'],'denominator':['xbrli:shares'] if eps else []}:continue
   if attrs.get('xsi:nil')=='true' or attrs.get('format','').lower().split(':')[-1] not in ('','num-dot-decimal','numdotdecimal') or attrs.get('sign','') not in ('','-'):continue
   try:
@@ -68,7 +70,7 @@ def extract_annual(html,cik,filing):
    else:
     if 'instant' in ctx:continue
     start=date.fromisoformat(ctx['startdate']);end=date.fromisoformat(ctx['enddate'])
-    if not 300<=(end-start).days<=430:continue
+    if not ((70<=(end-start).days<=110) if quarterly else (300<=(end-start).days<=430)):continue
    if not filed-timedelta(days=1400)<=end<=filed:continue
    if not re.fullmatch(r'(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?',raw):continue
    scale=int(attrs.get('scale','0'))
@@ -89,6 +91,11 @@ def extract_annual(html,cik,filing):
   result.setdefault(period,{})[label]=fact
  # A balance-only context must not create a new supposedly completed fiscal year.
  return {p:r for p,r in result.items() if any(k not in INSTANT for k in r)}
+def extract_annual(html,cik,filing):
+ return _extract_periods(html,cik,filing)
+def extract_quarterly_eps(html,cik,filing):
+ """Direct, undimensioned quarterly diluted/basic EPS only, never FY minus YTD."""
+ return _extract_periods(html,cik,filing,quarterly=True)
 def merge_missing_annual(annual,recovered):
  count=0
  for period,fields in recovered.items():
@@ -113,5 +120,32 @@ def recover_annual(agent,evidence,sub):
  docs=[f for f in filings(sub,evidence['cik']) if f['form'] in {'10-K','10-K/A'}][:2]
  for f in docs:
   try:count+=merge_missing_annual(annual,extract_annual(agent.get_document(f['source']),evidence['cik'],f))
+  except Exception:continue
+ return count
+
+
+def has_contiguous_quarterly_eps(quarterly):
+ """The four latest dated directly reported diluted EPS quarters must be contiguous."""
+ periods=sorted(quarterly)[-4:]
+ if len(periods)!=4:return False
+ facts=[quarterly[p].get('Diluted EPS') or {} for p in periods]
+ try:
+  for period,f in zip(periods,facts):
+   if f.get('tag')!='EarningsPerShareDiluted' or f.get('unit')!='USD/shares' or f.get('derivation') or f.get('end')!=period or not 70<=(date.fromisoformat(f['end'])-date.fromisoformat(f['start'])).days<=110:return False
+  return all((date.fromisoformat(b['start'])-date.fromisoformat(a['end'])).days==1 for a,b in zip(facts,facts[1:]))
+ except (ValueError,TypeError,KeyError):return False
+def recover_quarterly_eps(agent,evidence,sub):
+ from sec_research import filings
+ quarterly=evidence.setdefault('quarterly',{})
+ if has_contiguous_quarterly_eps(quarterly):return 0
+ docs=filings(sub,evidence['cik'])
+ # A directly reported Q4 fact usually lives in the annual filing. Recheck
+ # at most two annual filings, followed by up to four quarterly filings.
+ docs=[f for f in docs if f['form'] in {'10-K','10-K/A'}][:2]+[f for f in docs if f['form'] in {'10-Q','10-Q/A'}][:4]
+ count=0
+ for f in docs:
+  try:
+   count+=merge_missing_annual(quarterly,extract_quarterly_eps(agent.get_document(f['source']),evidence['cik'],f))
+   if has_contiguous_quarterly_eps(quarterly):break
   except Exception:continue
  return count
