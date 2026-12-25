@@ -14,4 +14,9 @@ class TestOwnershipRecovery(unittest.TestCase):
  def test_exact(self):
   html='<table><tr><td>All directors and named executive officers as a group (12 people)</td><td>100</td><td>4.5%</td></tr></table>'
   self.assertEqual(parse_document(html,FILING,True)[0]['insider_holding']['value'],4.5)
+ def test_explicit_footnote_with_percent_of_class_header(self):
+  html='<table><tr><th>Holder</th><th>Shares</th><th>Percent of class</th></tr><tr><td>All directors and executive officers as a group</td><td>100</td><td>*</td></tr></table><p>* Less than 1%.</p>'
+  self.assertEqual(parse_document(html,FILING,True)[0]['insider_holding']['upper'],1)
+  self.assertEqual(parse_document(html.replace('Percent of class','Voting power'),FILING,True)[0],{})
+  self.assertEqual(parse_document(html+'<p>* Less than 5%.</p>',FILING,True)[0],{})
 if __name__=='__main__':unittest.main()
