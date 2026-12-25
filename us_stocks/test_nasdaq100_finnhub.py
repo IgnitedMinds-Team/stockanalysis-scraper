@@ -1,6 +1,6 @@
 import unittest
 from datetime import datetime,timezone
-from nasdaq100_finnhub import normalize,collect
+from nasdaq100_finnhub import normalize,collect,collect_peers,sec_probe
 NOW=datetime(2026,12,25,12,tzinfo=timezone.utc)
 def record(t="MSFT"):
     return {"identity":{"ticker":t,"exchange":"NASDAQ"},"result":{"sec_evidence":{"status":"ok","ticker":t,"exchange":"NASDAQ","cik":1}}}
@@ -26,4 +26,15 @@ class Test(unittest.TestCase):
     def test_permission_and_roster(self):
         with self.assertRaises(ValueError):collect(None,[],"",NOW)
         with self.assertRaises(ValueError):collect(None,[],"approved",NOW)
+    def test_identity_diagnostics_and_cross_exchange_peer(self):
+        r=response();r["profile"][1]["exchange"]="NYSE"
+        self.assertEqual(normalize(record(),r,NOW)[1],"profile_exchange_mismatch")
+        peer=record();peer["identity"]["exchange"]="NYSE";peer["result"]["sec_evidence"]["exchange"]="NYSE"
+        self.assertEqual(normalize(peer,r,NOW)[0]["exchange"],"NYSE")
+        class Client:
+            def get(self,name,ticker):return r[name]
+        p={"ticker":"MSFT","exchange":"NYSE","cik":1,"sic":"1234","independent_close":100,"independent_as_of":"2026-12-25"}
+        self.assertEqual(len(collect_peers(Client(),[p],NOW,set())),1)
+        self.assertEqual(collect_peers(Client(),[{**p,"independent_close":80}],NOW,set()),[])
+        with self.assertRaises(ValueError):collect_peers(Client(),[p],NOW,{"MSFT"})
 if __name__=="__main__":unittest.main()

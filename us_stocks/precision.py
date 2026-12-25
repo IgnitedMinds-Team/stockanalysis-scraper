@@ -19,6 +19,7 @@ DEBT_PATTERNS=(
 )
 EQ=("StockholdersEquity","EquityAttributableToOwnersOfParent")
 PRETAX=("IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest","ProfitLossBeforeTax")
+OPERATING=("OperatingIncomeLoss","ProfitLossFromOperatingActivities")
 INTEREST=("InterestExpense","InterestAndDebtExpense","InterestExpenseNonOperating")
 CL=("LiabilitiesCurrent","CurrentLiabilities")
 COMMON="NetIncomeLossAvailableToCommonStockholdersBasic"
@@ -49,7 +50,7 @@ def selected(group,tags,end,start=None):
     return next((group[(tag,end,start)] for tag in tags if group.get((tag,end,start))),None)
 
 def annual_proofs(taxonomy,unit,periods):
-    tags=set(EQ+PRETAX+INTEREST+CL+("Assets","Liabilities"))|{t for p in DEBT_PATTERNS for t in p}
+    tags=set(EQ+PRETAX+OPERATING+INTEREST+CL+("Assets","Liabilities"))|{t for p in DEBT_PATTERNS for t in p}
     groups=grouped(taxonomy,tags,unit,FORMS)
     out={}
     for period in periods:
@@ -76,7 +77,17 @@ def annual_proofs(taxonomy,unit,periods):
                     if all((interest,assets,cl,a0,cl0)) and interest["value"]>=0 and 0<=cl["value"]<assets["value"] and 0<=cl0["value"]<a0["value"]:
                         result["returns"]={"pretax":pretax,"interest":interest,"assets":assets,"current_liabilities":cl,"prior_assets":a0,"prior_current_liabilities":cl0}
                         break
-            if len(result)==2:break
+            if "operating_returns" not in result:
+                for tag,end,start in g:
+                    if tag not in OPERATING or end!=period or not start or not 300<=(date.fromisoformat(end)-date.fromisoformat(start)).days<=430:continue
+                    operating=g[(tag,end,start)]
+                    prior=(date.fromisoformat(start)-timedelta(days=1)).isoformat()
+                    assets=selected(g,("Assets",),end);cl=selected(g,CL,end)
+                    a0=selected(g,("Assets",),prior);cl0=selected(g,CL,prior)
+                    if all((operating,assets,cl,a0,cl0)) and 0<=cl["value"]<assets["value"] and 0<=cl0["value"]<a0["value"]:
+                        result["operating_returns"]={"operating":operating,"assets":assets,"current_liabilities":cl,"prior_assets":a0,"prior_current_liabilities":cl0}
+                        break
+            if len(result)==3:break
         if result:out[period]=result
     return out
 
@@ -112,4 +123,5 @@ def collect_precision(body,cik,currency,periods):
     candidates=[annual_proofs(facts.get(k,{}),currency,periods) for k in ("us-gaap","ifrs-full")]
     annual=max(candidates,key=lambda a:sum(len(v) for v in a.values()))
     return {"version":1,"cik":int(cik),"currency":currency,"annual":annual,"common_ttm":common_ttm(facts.get("us-gaap",{}))}
+
 

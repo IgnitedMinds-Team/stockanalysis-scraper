@@ -20,12 +20,13 @@ class Blocks(HTMLParser):
     """Keep row cells and paragraphs separately; discard embedded scripts/styles."""
     def __init__(self):
         super().__init__(convert_charrefs=True)
-        self.rows=[];self.paragraphs=[];self.row=None;self.cell=None;self.para=None;self.skip=0;self.blocks=[]
+        self.rows=[];self.paragraphs=[];self.row=None;self.cell=None;self.para=None;self.skip=0;self.blocks=[];self.tables=[];self.table_stack=[];self.row_table=None;self.row_tables=[]
     def handle_starttag(self,tag,attrs):
         if tag in ("script","style","ix:hidden"):self.skip+=1
         if self.skip:return
         if tag=="div":self.blocks.append([])
-        if tag=="tr": self.row=[]
+        if tag=="table":self.tables.append([]);self.table_stack.append(len(self.tables)-1)
+        if tag=="tr": self.row=[];self.row_table=self.table_stack[-1] if self.table_stack else None
         if tag in ("td","th") and self.row is not None:self.cell=[]
         if tag=="p":self.para=[]
     def handle_endtag(self,tag):
@@ -34,8 +35,11 @@ class Blocks(HTMLParser):
         if tag in ("td","th") and self.cell is not None and self.row is not None:
             self.row.append(clean(" ".join(self.cell)));self.cell=None
         if tag=="tr" and self.row is not None:
-            if self.row:self.rows.append(self.row)
-            self.row=None;self.cell=None
+            if self.row:
+                self.rows.append(self.row);self.row_tables.append(self.row_table)
+                if self.row_table is not None:self.tables[self.row_table].append(self.row)
+            self.row=None;self.row_table=None
+        if tag=="table" and self.table_stack:self.table_stack.pop();self.cell=None
         if tag=="div" and self.blocks:
             t=clean(" ".join(self.blocks.pop()))
             if t and self.row is None:self.paragraphs.append(t)
@@ -56,12 +60,12 @@ def parse_document(html,filing,single_security):
     # One explicit aggregate row and one exact percentage. Never add disclosed
     # large holders or treat 13F coverage as total institutional ownership.
     labels={
-      "insider_holding":re.compile(r"^(?:all\s+)?(?:current\s+)?(?:directors,? and (?:current |named )?(?:executive )?officers|(?:current |named )?(?:executive )?officers and directors)(?:\s+as a group|\s*\(as a group\))?$",re.I),
+      "insider_holding":re.compile(r"^(?:all\s+)?(?:current\s+)?(?:directors,? and (?:current |named )?(?:executive )?officers|(?:current |named )?(?:executive )?officers and directors)(?:\s+as a group|\s*\(as a group\)|\s+as one group)?$",re.I),
       "institutional_holding":re.compile(r"^(?:total institutional ownership|all institutional investors(?: as a group)?|institutional (?:investors|shareholders|holders) as a group)$",re.I)}
     if filing["form"] in {"DEF 14A","10-K","10-K/A","20-F","40-F"} and single_security:
         for k,pattern in labels.items():
             found=[]
-            for row in p.rows if filing["form"]=="DEF 14A" else []:
+            for row_index,row in enumerate(p.rows) if filing["form"]=="DEF 14A" else []:
                 row=[v for v in row if v]
                 if not row:continue
                 label=clean(re.sub(r"\s*\((?:\d+|\d+ (?:persons|individuals|people)|[a-z])\)\s*", " ",row[0],flags=re.I))
@@ -69,6 +73,21 @@ def parse_document(html,filing,single_security):
                 if not pattern.fullmatch(label):continue
                 raw=clean(" ".join(row[1:]))
                 tokens=re.findall(r"(?<![\d.<≥≤~])\b(\d{1,3}(?:\.\d+)?)\s*%",raw)
+                # A standalone asterisk in a group row is meaningful only if
+                # every explicit asterisk legend in the filing agrees.
+                legends=set()
+                for para in p.paragraphs:
+                    legend=re.fullmatch(r"\*\s*(?:represents?|indicates?|means?)?\s*(?:less than|<)\s*(\d{1,3}(?:\.\d+)?)\s*%\.?",para,re.I)
+                    if legend:legends.add(float(legend[1]))
+                table=p.row_tables[row_index]
+                header_rows=p.tables[table] if table is not None else []
+                headers=[clean(" ".join(cells)) for cells in header_rows if not pattern.fullmatch(clean(cells[0] if cells else ""))]
+                ownership_header=any(re.search(r"\b(?:percent(?:age)? of (?:class|outstanding (?:shares|common stock))|% of class)\b",h,re.I) for h in headers) and not any(re.search(r"\bvoting (?:power|rights)|public float\b",h,re.I) for h in headers)
+                if ownership_header and row[-1]=="*" and len(legends)==1 and "%" not in raw and not re.search(r"voting|float|approximately|about",raw,re.I):
+                    upper=next(iter(legends))
+                    if 0<upper<=100:
+                        found.append({"value":None,"bound":"lt","upper":upper,"source":filing["source"],"filed":filing["filed"],"form":filing["form"],"basis":"Issuer-disclosed aggregate beneficial ownership (%)","excerpt":clean(" | ".join(row))[:450]+"; * less than "+str(upper)+"%"})
+                        continue
                 # Preserve exact reported inequalities separately, never replace
                 # them with an invented numerical percentage. Only one percentage
                 # token and no voting-power interpretation.
@@ -77,7 +96,7 @@ def parse_document(html,filing,single_security):
                     found.append({"value":None,"bound":"lt","upper":float(bound[1]),"source":filing["source"],"filed":filing["filed"],"form":filing["form"],"basis":"Issuer-disclosed aggregate beneficial ownership (%)","excerpt":clean(" | ".join(row))[:500]})
                     continue
                 # Refuse multiple percentage columns and qualified values.
-                if len(tokens)!=1 or len(re.findall("%",raw))!=1 or re.search(r"[<>~≤≥]|\b(?:less than|approximately|about)\b",raw,re.I):continue
+                if len(tokens)!=1 or len(re.findall("%",raw))!=1 or re.search(r"[<>~≤≥]|\b(?:less than|approximately|about|voting|float)\b",raw,re.I):continue
                 val=float(tokens[0])
                 if 0<=val<=100:
                     found.append({"value":val,"source":filing["source"],"filed":filing["filed"],"form":filing["form"],"basis":"Issuer-disclosed aggregate beneficial ownership (%)","excerpt":clean(" | ".join(row))[:500]})
