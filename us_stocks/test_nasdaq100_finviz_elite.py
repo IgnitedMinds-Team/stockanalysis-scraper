@@ -1,7 +1,7 @@
 import unittest
 from datetime import datetime, timezone
 
-from nasdaq100_finviz_elite import make_snapshot
+from nasdaq100_finviz_elite import NoVerifiedRows, make_snapshot
 
 NOW = datetime(2026, 12, 26, tzinfo=timezone.utc)
 DAY = "2026-12-24"
@@ -28,6 +28,27 @@ class CollectorTests(unittest.TestCase):
         self.assertEqual(row["roe"], 41.4)
         self.assertIsNone(row["eps_next_year"])
         self.assertEqual(summary["matched"], 1)
+
+    def test_zero_match_summary_distinguishes_empty_export_and_price_exclusions(self):
+        mismatched_row = ROW.replace("345.67", "300")
+        for market, csv_text, returned, reason in [
+            (self.market, HEADER, 0, None),
+            (self.market, HEADER + "\n" + mismatched_row, 1, "price_mismatch"),
+            (self.market, HEADER + "\n" + ROW.replace("345.67", "-"), 1, "missing_finviz_price"),
+            ({**self.market, "records": []}, HEADER + "\n" + ROW, 1, "missing_independent_close"),
+        ]:
+            with self.subTest(reason=reason):
+                with self.assertRaises(NoVerifiedRows) as caught:
+                    make_snapshot(csv_text, self.rows, market, "test-only", NOW)
+                summary = caught.exception.summary
+                self.assertEqual(summary["returned"], returned)
+                self.assertEqual(summary["unreturned"], 1 - returned)
+                self.assertEqual(summary["matched"], 0)
+                self.assertEqual(summary["returned_fields"]["forward_pe"], returned)
+                self.assertEqual(summary["fields"]["forward_pe"], 0)
+                self.assertEqual(sum(summary["excluded"].values()), returned)
+                if reason:
+                    self.assertEqual(summary["excluded"][reason], 1)
 
     def test_rejects_login_page_duplicate_ticker_and_unmatched_prices(self):
         for text, message in [
