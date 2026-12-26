@@ -16,7 +16,8 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 from nasdaq100_guidance import roster
 
 ENDPOINT = "https://elite.finviz.com/export/screener"
-COLUMNS = "1,6,7,8,9,16,20,24,26,28,33,38,40,65,129"
+GROUPS_ENDPOINT = "https://elite.finviz.com/export/groups"
+COLUMNS = "1,3,6,7,8,9,16,20,24,26,28,33,38,40,65,129"
 # Finviz uses NASD for Nasdaq listings in its quote and screener data.
 NASDAQ_LABELS = {"NASDAQ", "NASD"}
 KNOWN_EXCHANGE_LABELS = NASDAQ_LABELS | {"NYSE", "AMEX", "OTC"}
@@ -51,10 +52,14 @@ class NoVerifiedRows(ValueError):
 
 
 def fetch(tickers, token):
+    return fetch_csv(ENDPOINT, {"type": "stocks", "v": "152", "c": COLUMNS,
+                                "t": ",".join(sorted(tickers))}, token)
+
+
+def fetch_csv(endpoint, parameters, token):
     if not token:
         raise ValueError("FINVIZ_API_TOKEN is missing")
-    url = ENDPOINT + "?" + urlencode({"type": "stocks", "v": "152", "c": COLUMNS,
-                                      "t": ",".join(sorted(tickers)), "auth": token})
+    url = endpoint + "?" + urlencode({**parameters, "auth": token})
     opener = build_opener(NoRedirect())
     for attempt in range(3):
         try:
@@ -84,7 +89,23 @@ def number(value, scale):
     return n if math.isfinite(n) else None
 
 
-def make_snapshot(payload, records, market, reference, now):
+def sector_valuations(payload):
+    rows = csv.DictReader(io.StringIO(payload))
+    if not {"Name", "P/E"} <= set(rows.fieldnames or ()):
+        raise ValueError("Finviz Groups response did not contain Name and P/E")
+    values = {}
+    for row in rows:
+        sector = (row["Name"] or "").strip().casefold()
+        if not sector or sector in values:
+            raise ValueError("Finviz Groups returned a missing or duplicate sector")
+        pe = number(row["P/E"], 1)
+        values[sector] = pe if pe is not None and pe > 0 else None
+    if not any(pe is not None for pe in values.values()):
+        raise ValueError("Finviz Groups returned no positive sector P/E values")
+    return values
+
+
+def make_snapshot(payload, records, market, reference, now, sectors=None):
     if market.get("version") != 2 or market.get("split_checked") is not True:
         raise ValueError("Missing split-checked market snapshot")
     day = market["as_of"]
@@ -96,6 +117,8 @@ def make_snapshot(payload, records, market, reference, now):
     headers = set(csv_rows.fieldnames or [])
     if not {"Ticker", "Exchange", "Price", "P/E", "Forward P/E"} <= headers:
         raise ValueError("Finviz screener response did not contain the expected CSV headers")
+    if sectors is not None and "Sector" not in headers:
+        raise ValueError("Finviz screener response did not contain the Sector column")
     seen, verified = set(), []
     discrepancies = dict.fromkeys((
         "exchange", "identity", "missing_finviz_price", "missing_independent_close",
@@ -139,8 +162,13 @@ def make_snapshot(payload, records, market, reference, now):
         cik = int(evidence["cik"])
         if cik <= 0:
             raise ValueError("Invalid SEC issuer in roster")
-        verified.append({"ticker": ticker, "exchange": "NASDAQ", "currency": "USD", "cik": cik,
-                         "as_of": day, "eps_next_year": None, **fields})
+        record = {"ticker": ticker, "exchange": "NASDAQ", "currency": "USD", "cik": cik,
+                  "as_of": day, "eps_next_year": None, **fields}
+        sector = (raw.get("Sector") or "").strip()
+        sector_pe = (sectors or {}).get(sector.casefold())
+        if sector_pe is not None:
+            record.update(finviz_sector=sector, sector_pe=sector_pe)
+        verified.append(record)
     summary = {
         "roster": len(records), "returned": len(seen), "matched": len(verified),
         "unreturned": len(records) - len(seen), "excluded": discrepancies, "as_of": day,
@@ -149,6 +177,7 @@ def make_snapshot(payload, records, market, reference, now):
         "returned_fields": returned_fields,
         "exchange_labels": {label: count for label, count in exchange_labels.items() if count},
         "fields": {key: sum(row[key] is not None for row in verified) for key in METRICS},
+        "sector_pe": sum("sector_pe" in row for row in verified),
     }
     if not verified:
         raise NoVerifiedRows(summary)
@@ -164,9 +193,11 @@ def main(root, approved, output):
     reference = os.environ.get("US_FINVIZ_PERMISSION_REF", "").strip()
     if not reference:
         raise ValueError("US_FINVIZ_PERMISSION_REF is missing")
-    payload = fetch((r["identity"]["ticker"] for r in records), os.environ.get("FINVIZ_API_TOKEN"))
+    token = os.environ.get("FINVIZ_API_TOKEN")
+    payload = fetch((r["identity"]["ticker"] for r in records), token)
+    sectors = sector_valuations(fetch_csv(GROUPS_ENDPOINT, {"g": "sector", "v": "152", "c": "1,3"}, token))
     try:
-        snapshot, summary = make_snapshot(payload, records, market, reference, datetime.now(timezone.utc))
+        snapshot, summary = make_snapshot(payload, records, market, reference, datetime.now(timezone.utc), sectors)
     except NoVerifiedRows as exc:
         print("FINVIZ_COVERAGE", json.dumps(exc.summary), flush=True)
         raise
