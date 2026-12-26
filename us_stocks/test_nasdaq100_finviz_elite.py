@@ -50,6 +50,26 @@ class CollectorTests(unittest.TestCase):
                 if reason:
                     self.assertEqual(summary["excluded"][reason], 1)
 
+    def test_finviz_nasd_alias_still_requires_sec_and_price_validation(self):
+        nasd_row = ROW.replace("NASDAQ", " nasd ")
+        snapshot, summary = self.collect(HEADER + "\n" + nasd_row)
+        self.assertEqual(snapshot["records"][0]["exchange"], "NASDAQ")
+        self.assertEqual(summary["exchange_labels"], {"NASD": 1})
+        with self.assertRaises(NoVerifiedRows) as caught:
+            self.collect(HEADER + "\n" + nasd_row.replace("345.67", "300"))
+        self.assertEqual(caught.exception.summary["excluded"]["price_mismatch"], 1)
+        self.rows[0]["result"]["sec_evidence"]["exchange"] = "NYSE"
+        with self.assertRaises(NoVerifiedRows) as caught:
+            self.collect(HEADER + "\n" + nasd_row)
+        self.assertEqual(caught.exception.summary["excluded"]["identity"], 1)
+
+    def test_reports_only_known_exchange_labels(self):
+        for label, expected in [("NYSE", "NYSE"), ("unrecognized label", "other"), ("", "missing")]:
+            with self.subTest(label=label), self.assertRaises(NoVerifiedRows) as caught:
+                self.collect(HEADER + "\n" + ROW.replace("NASDAQ", label))
+            self.assertEqual(caught.exception.summary["exchange_labels"], {expected: 1})
+            self.assertEqual(caught.exception.summary["excluded"]["exchange"], 1)
+
     def test_rejects_login_page_duplicate_ticker_and_unmatched_prices(self):
         for text, message in [
             ("<html>Log in</html>", "expected CSV"),
