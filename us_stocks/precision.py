@@ -18,6 +18,7 @@ DEBT_PATTERNS=(
  ("LongTermDebtAndFinanceLeaseObligationsCurrent","LongTermDebtAndFinanceLeaseObligationsNoncurrent","ShortTermBorrowings"),
 )
 EQ=("StockholdersEquity","EquityAttributableToOwnersOfParent")
+INCOME_EQUITY={"NetIncomeLoss":"StockholdersEquity","ProfitLossAttributableToOwnersOfParent":"EquityAttributableToOwnersOfParent"}
 PRETAX=("IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest","ProfitLossBeforeTax")
 OPERATING=("OperatingIncomeLoss","ProfitLossFromOperatingActivities")
 INTEREST=("InterestExpense","InterestAndDebtExpense","InterestExpenseNonOperating")
@@ -50,7 +51,7 @@ def selected(group,tags,end,start=None):
     return next((group[(tag,end,start)] for tag in tags if group.get((tag,end,start))),None)
 
 def annual_proofs(taxonomy,unit,periods):
-    tags=set(EQ+PRETAX+OPERATING+INTEREST+CL+("Assets","Liabilities"))|{t for p in DEBT_PATTERNS for t in p}
+    tags=set(EQ+PRETAX+OPERATING+INTEREST+CL+("Assets","Liabilities")+tuple(INCOME_EQUITY))|{t for p in DEBT_PATTERNS for t in p}
     groups=grouped(taxonomy,tags,unit,FORMS)
     out={}
     for period in periods:
@@ -65,6 +66,15 @@ def annual_proofs(taxonomy,unit,periods):
                     if liabilities and sum(x["value"] for x in facts)>liabilities["value"]:continue
                     result["borrowings"]={"equity":equity,"components":facts,"liabilities":liabilities}
                     break
+            if "roe" not in result:
+                for tag,end,start in g:
+                    if tag not in INCOME_EQUITY or end!=period or not start or not 300<=(date.fromisoformat(end)-date.fromisoformat(start)).days<=430:continue
+                    net=g[(tag,end,start)]
+                    prior=(date.fromisoformat(start)-timedelta(days=1)).isoformat()
+                    e=selected(g,(INCOME_EQUITY[tag],),end);e0=selected(g,(INCOME_EQUITY[tag],),prior)
+                    if net and e and e0 and min(e["value"],e0["value"])>0:
+                        result["roe"]={"net_income":net,"equity":e,"prior_equity":e0}
+                        break
             if "returns" not in result:
                 for tag,end,start in g:
                     if tag not in PRETAX or end!=period or not start or not 300<=(date.fromisoformat(end)-date.fromisoformat(start)).days<=430:continue
@@ -87,7 +97,7 @@ def annual_proofs(taxonomy,unit,periods):
                     if all((operating,assets,cl,a0,cl0)) and 0<=cl["value"]<assets["value"] and 0<=cl0["value"]<a0["value"]:
                         result["operating_returns"]={"operating":operating,"assets":assets,"current_liabilities":cl,"prior_assets":a0,"prior_current_liabilities":cl0}
                         break
-            if len(result)==3:break
+            if len(result)==4:break
         if result:out[period]=result
     return out
 
