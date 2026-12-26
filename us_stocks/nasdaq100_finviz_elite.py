@@ -1,0 +1,145 @@
+"""Audit licensed Finviz Elite screener exports against the existing closing-price snapshot."""
+import csv
+import io
+import json
+import math
+import os
+import re
+import sys
+import time
+from datetime import date, datetime, timezone
+from pathlib import Path
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlencode
+from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+from nasdaq100_guidance import roster
+
+ENDPOINT = "https://elite.finviz.com/export/screener"
+COLUMNS = "1,6,7,8,9,16,20,24,26,28,33,38,40,65,129"
+METRICS = {
+    "close": ("Price", 1),
+    "market_cap": ("Market Cap", 1_000_000),
+    "shares_outstanding": ("Shares Outstanding", 1_000_000),
+    "trailing_pe": ("P/E", 1),
+    "eps_ttm": ("EPS (ttm)", 1),
+    "forward_pe": ("Forward P/E", 1),
+    "eps_growth_3_5y": ("EPS Growth Next 5 Years", 1),
+    "peg": ("PEG", 1),
+    "debt_to_equity": ("Total Debt/Equity", 1),
+    "institutional_holding": ("Institutional Ownership", 1),
+    "insider_holding": ("Insider Ownership", 1),
+    "roe": ("Return on Equity", 1),
+    "operating_margin": ("Operating Margin", 1),
+}
+NON_COMMON = re.compile(r"\b(adr|ads|depositary|depository|preferred|warrants?|rights?|units?|notes?|fund|etf)\b", re.I)
+COMMON = re.compile(r"\b(common stock|common shares|ordinary shares?|class [a-z])\b", re.I)
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+def fetch(tickers, token):
+    if not token:
+        raise ValueError("FINVIZ_API_TOKEN is missing")
+    url = ENDPOINT + "?" + urlencode({"type": "stocks", "v": "152", "c": COLUMNS,
+                                      "t": ",".join(sorted(tickers)), "auth": token})
+    opener = build_opener(NoRedirect())
+    for attempt in range(3):
+        try:
+            with opener.open(Request(url, headers={"Accept": "text/csv"}), timeout=30) as response:
+                raw = response.read(2_000_001)
+            if len(raw) > 2_000_000:
+                raise ValueError("Finviz response exceeded the size limit")
+            return raw.decode("utf-8-sig")
+        except HTTPError as exc:
+            code = exc.code
+            if code == 429 and attempt < 2:
+                retry = exc.headers.get("Retry-After", "5")
+                time.sleep(min(60, max(5, int(retry))) if retry.isdigit() else 5)
+                continue
+            raise ValueError(f"Finviz returned HTTP {code}") from None
+        except (URLError, OSError, UnicodeError):
+            raise ValueError("Finviz request failed or returned invalid text") from None
+
+
+def number(value, scale):
+    if value is None:
+        return None
+    value = value.strip().removesuffix("%")
+    if not re.fullmatch(r"[+-]?(?:\d+(?:\.\d+)?|\.\d+)", value):
+        return None
+    n = float(value) * scale
+    return n if math.isfinite(n) else None
+
+
+def make_snapshot(payload, records, market, reference, now):
+    if market.get("version") != 2 or market.get("split_checked") is not True:
+        raise ValueError("Missing split-checked market snapshot")
+    day = market["as_of"]
+    if not 0 <= (now.date() - date.fromisoformat(day)).days <= 7:
+        raise ValueError("Independent closing-price snapshot is stale or future-dated")
+    roster_by_ticker = {r["identity"]["ticker"]: r for r in records}
+    quotes = {r["ticker"]: r for r in market["records"] if r["exchange"] == "NASDAQ" and r["as_of"] == day}
+    csv_rows = csv.DictReader(io.StringIO(payload))
+    headers = set(csv_rows.fieldnames or [])
+    if not {"Ticker", "Exchange", "Price", "P/E", "Forward P/E"} <= headers:
+        raise ValueError("Finviz screener response did not contain the expected CSV headers")
+    seen, verified = set(), []
+    discrepancies = {"exchange": 0, "identity": 0, "price": 0, "security_type": 0}
+    for raw in csv_rows:
+        ticker = raw["Ticker"].strip().upper()
+        if ticker not in roster_by_ticker or ticker in seen:
+            raise ValueError("Finviz returned a duplicate or unexpected ticker")
+        seen.add(ticker)
+        evidence = roster_by_ticker[ticker]["result"]["sec_evidence"]
+        if raw["Exchange"].strip().upper() != "NASDAQ":
+            discrepancies["exchange"] += 1
+            continue
+        if evidence.get("status") != "ok" or evidence.get("ticker") != ticker or evidence.get("exchange") != "NASDAQ":
+            discrepancies["identity"] += 1
+            continue
+        fields = {key: number(raw.get(header), scale) for key, (header, scale) in METRICS.items()}
+        quote = quotes.get(ticker, {})
+        close, independent = fields["close"], quote.get("close")
+        if not close or close <= 0 or not independent or abs(close / independent - 1) > .002:
+            discrepancies["price"] += 1
+            continue
+        name = quote.get("security_name", "")
+        if NON_COMMON.search(name) or not COMMON.search(name):
+            discrepancies["security_type"] += 1
+            continue
+        cik = int(evidence["cik"])
+        if cik <= 0:
+            raise ValueError("Invalid SEC issuer in roster")
+        verified.append({"ticker": ticker, "exchange": "NASDAQ", "currency": "USD", "cik": cik,
+                         "as_of": day, "eps_next_year": None, **fields})
+    if not verified:
+        raise ValueError("No Finviz rows matched the approved closing-price snapshot")
+    return ({"version": 1, "source": "https://finviz.com/", "permission_ref": reference,
+             "as_of": day, "collected_at": now.isoformat(), "records": sorted(verified, key=lambda x: x["ticker"])},
+            {"returned": len(seen), "matched": len(verified), "unreturned": len(records) - len(seen),
+             "excluded": discrepancies, "as_of": day,
+             "fields": {k: sum(row[k] is not None for row in verified) for k in METRICS}})
+
+
+def main(root, approved, output):
+    root, approved, output = Path(root), Path(approved), Path(output)
+    records = roster(root, json.loads(approved.read_text()))
+    market = json.loads((root / "market-verified.json").read_text())
+    reference = os.environ.get("US_FINVIZ_PERMISSION_REF", "").strip()
+    if not reference:
+        raise ValueError("US_FINVIZ_PERMISSION_REF is missing")
+    payload = fetch((r["identity"]["ticker"] for r in records), os.environ.get("FINVIZ_API_TOKEN"))
+    snapshot, summary = make_snapshot(payload, records, market, reference, datetime.now(timezone.utc))
+    output.write_text(json.dumps(snapshot, separators=(",", ":"), allow_nan=False) + "\n")
+    print("FINVIZ_COVERAGE", json.dumps(summary))
+
+
+if __name__ == "__main__":
+    try:
+        main(*sys.argv[1:])
+    except ValueError as exc:
+        sys.exit(str(exc))

@@ -1,0 +1,80 @@
+name: US Screener - NASDAQ 93 Finviz Elite
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the validated snapshot to the private data branch
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: us-stocks-collection
+  cancel-in-progress: false
+jobs:
+  collect:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: us-private-collection
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m unittest discover -s us_stocks -p 'test_nasdaq100_finviz_elite.py'
+      - uses: actions/checkout@v4
+        with:
+          repository: IgnitedMinds-Team/stockanalysis
+          ref: main
+          token: ${{ secrets.US_APP_READ_TOKEN }}
+          persist-credentials: false
+          path: private-app
+      - uses: actions/checkout@v4
+        with:
+          repository: IgnitedMinds-Team/stockanalysis
+          ref: us-stock-data
+          token: ${{ secrets.US_APP_READ_TOKEN }}
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /us-data/v1/themes/nasdaq100/
+          path: private-data
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Audit verified Finviz coverage
+        env:
+          FINVIZ_API_TOKEN: ${{ secrets.FINVIZ_API_TOKEN }}
+          US_FINVIZ_PERMISSION_REF: ${{ vars.US_FINVIZ_PERMISSION_REF }}
+          PUBLISH: ${{ inputs.publish }}
+        run: |
+          if [ "$PUBLISH" = true ]; then
+            test -n "$US_FINVIZ_PERMISSION_REF"
+          else
+            export US_FINVIZ_PERMISSION_REF="${US_FINVIZ_PERMISSION_REF:-finviz-elite-validation}"
+          fi
+          node --input-type=module -e 'import {NASDAQ100_MEMBERS} from "./private-app/us-stocks/nasdaq100.js";console.log(JSON.stringify(NASDAQ100_MEMBERS.map(([ticker])=>ticker)))' > "$RUNNER_TEMP/finviz-roster.json"
+          python us_stocks/nasdaq100_finviz_elite.py private-data/us-data/v1/themes/nasdaq100 "$RUNNER_TEMP/finviz-roster.json" "$RUNNER_TEMP/finviz-market.json"
+      - name: Validate consumer and publish only the snapshot
+        if: inputs.publish
+        env:
+          US_FINVIZ_PERMISSION_REF: ${{ vars.US_FINVIZ_PERMISSION_REF }}
+          US_GITHUB_DATA_TOKEN: ${{ secrets.US_GITHUB_DATA_TOKEN }}
+        run: |
+          file=us-data/v1/themes/nasdaq100/finviz-market.json
+          node --input-type=module -e 'import fs from "node:fs";import {finvizIndex} from "./private-app/us-stocks/finviz.js";const s=JSON.parse(fs.readFileSync(process.argv[1]));if(!finvizIndex(s,Date.now()).size)throw Error("Finviz consumer rejected the snapshot");const old=process.argv[2];if(fs.existsSync(old)){const p=JSON.parse(fs.readFileSync(old));if(p.as_of>s.as_of||Date.parse(p.collected_at)>Date.parse(s.collected_at))throw Error("Newer Finviz snapshot already exists")}' "$RUNNER_TEMP/finviz-market.json" "private-data/$file"
+          cp "$RUNNER_TEMP/finviz-market.json" "private-data/$file"
+          git -C private-data add -- "$file"
+          if git -C private-data diff --cached --quiet; then exit 0; fi
+          test "$(git -C private-data diff --cached --name-only)" = "$file"
+          git -C private-data -c user.name='EquiSight collector' -c user.email='actions@users.noreply.github.com' commit -m 'Update licensed Finviz Elite snapshot'
+          auth="$(printf 'x-access-token:%s' "$US_GITHUB_DATA_TOKEN" | base64 -w0)"
+          echo "::add-mask::$auth"
+          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
+          git -C private-data push origin HEAD:refs/heads/us-stock-data
+      - name: Clean private files
+        if: always()
+        run: rm -rf private-app private-data "$RUNNER_TEMP/finviz-roster.json" "$RUNNER_TEMP/finviz-market.json"
