@@ -41,6 +41,12 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
+class NoVerifiedRows(ValueError):
+    def __init__(self, summary):
+        super().__init__("No Finviz rows matched the approved closing-price snapshot")
+        self.summary = summary
+
+
 def fetch(tickers, token):
     if not token:
         raise ValueError("FINVIZ_API_TOKEN is missing")
@@ -88,12 +94,19 @@ def make_snapshot(payload, records, market, reference, now):
     if not {"Ticker", "Exchange", "Price", "P/E", "Forward P/E"} <= headers:
         raise ValueError("Finviz screener response did not contain the expected CSV headers")
     seen, verified = set(), []
-    discrepancies = {"exchange": 0, "identity": 0, "price": 0, "security_type": 0}
+    discrepancies = dict.fromkeys((
+        "exchange", "identity", "missing_finviz_price", "missing_independent_close",
+        "price_mismatch", "security_type",
+    ), 0)
+    returned_fields = dict.fromkeys(METRICS, 0)
     for raw in csv_rows:
         ticker = raw["Ticker"].strip().upper()
         if ticker not in roster_by_ticker or ticker in seen:
             raise ValueError("Finviz returned a duplicate or unexpected ticker")
         seen.add(ticker)
+        fields = {key: number(raw.get(header), scale) for key, (header, scale) in METRICS.items()}
+        for key, value in fields.items():
+            returned_fields[key] += value is not None
         evidence = roster_by_ticker[ticker]["result"]["sec_evidence"]
         if raw["Exchange"].strip().upper() != "NASDAQ":
             discrepancies["exchange"] += 1
@@ -101,11 +114,16 @@ def make_snapshot(payload, records, market, reference, now):
         if evidence.get("status") != "ok" or evidence.get("ticker") != ticker or evidence.get("exchange") != "NASDAQ":
             discrepancies["identity"] += 1
             continue
-        fields = {key: number(raw.get(header), scale) for key, (header, scale) in METRICS.items()}
         quote = quotes.get(ticker, {})
         close, independent = fields["close"], quote.get("close")
-        if not close or close <= 0 or not independent or abs(close / independent - 1) > .002:
-            discrepancies["price"] += 1
+        if not close or close <= 0:
+            discrepancies["missing_finviz_price"] += 1
+            continue
+        if not independent:
+            discrepancies["missing_independent_close"] += 1
+            continue
+        if abs(close / independent - 1) > .002:
+            discrepancies["price_mismatch"] += 1
             continue
         name = quote.get("security_name", "")
         if NON_COMMON.search(name) or not COMMON.search(name):
@@ -116,13 +134,19 @@ def make_snapshot(payload, records, market, reference, now):
             raise ValueError("Invalid SEC issuer in roster")
         verified.append({"ticker": ticker, "exchange": "NASDAQ", "currency": "USD", "cik": cik,
                          "as_of": day, "eps_next_year": None, **fields})
+    summary = {
+        "roster": len(records), "returned": len(seen), "matched": len(verified),
+        "unreturned": len(records) - len(seen), "excluded": discrepancies, "as_of": day,
+        "roster_with_dated_quote": len(roster_by_ticker.keys() & quotes.keys()),
+        "missing_metric_columns": sorted(key for key, (header, _) in METRICS.items() if header not in headers),
+        "returned_fields": returned_fields,
+        "fields": {key: sum(row[key] is not None for row in verified) for key in METRICS},
+    }
     if not verified:
-        raise ValueError("No Finviz rows matched the approved closing-price snapshot")
+        raise NoVerifiedRows(summary)
     return ({"version": 1, "source": "https://finviz.com/", "permission_ref": reference,
              "as_of": day, "collected_at": now.isoformat(), "records": sorted(verified, key=lambda x: x["ticker"])},
-            {"returned": len(seen), "matched": len(verified), "unreturned": len(records) - len(seen),
-             "excluded": discrepancies, "as_of": day,
-             "fields": {k: sum(row[k] is not None for row in verified) for k in METRICS}})
+            summary)
 
 
 def main(root, approved, output):
@@ -133,7 +157,11 @@ def main(root, approved, output):
     if not reference:
         raise ValueError("US_FINVIZ_PERMISSION_REF is missing")
     payload = fetch((r["identity"]["ticker"] for r in records), os.environ.get("FINVIZ_API_TOKEN"))
-    snapshot, summary = make_snapshot(payload, records, market, reference, datetime.now(timezone.utc))
+    try:
+        snapshot, summary = make_snapshot(payload, records, market, reference, datetime.now(timezone.utc))
+    except NoVerifiedRows as exc:
+        print("FINVIZ_COVERAGE", json.dumps(exc.summary), flush=True)
+        raise
     output.write_text(json.dumps(snapshot, separators=(",", ":"), allow_nan=False) + "\n")
     print("FINVIZ_COVERAGE", json.dumps(summary))
 
