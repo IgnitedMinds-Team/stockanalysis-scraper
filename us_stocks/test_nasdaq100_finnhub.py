@@ -1,6 +1,6 @@
 import unittest
 from datetime import datetime,timezone
-from nasdaq100_finnhub import normalize,collect,collect_peers,sec_probe
+from nasdaq100_finnhub import normalize,collect,collect_peers,sec_probe,refresh_peer_quotes
 NOW=datetime(2026,12,25,12,tzinfo=timezone.utc)
 def record(t="MSFT"):
     return {"identity":{"ticker":t,"exchange":"NASDAQ"},"result":{"sec_evidence":{"status":"ok","ticker":t,"exchange":"NASDAQ","cik":1}}}
@@ -37,4 +37,22 @@ class Test(unittest.TestCase):
         self.assertEqual(len(collect_peers(Client(),[p],NOW,set())),1)
         self.assertEqual(collect_peers(Client(),[{**p,"independent_close":80}],NOW,set()),[])
         with self.assertRaises(ValueError):collect_peers(Client(),[p],NOW,{"MSFT"})
+    def test_exact_session_refresh_and_diagnostics(self):
+        p={"ticker":"MSFT","exchange":"NASDAQ","cik":1,"sic":"1234","independent_close":80,"independent_as_of":"2026-12-18"}
+        def query(session,sql):
+            self.assertIn("o.date='2026-12-25'",sql)
+            return [{"act_symbol":"MSFT","security_name":"Common Stock","listing_exchange":"NASDAQ","is_etf":"0","is_test_issue":"0","last_seen":"2026-12-25","date":"2026-12-25","close":"100","volume":"20"}]
+        refreshed=refresh_peer_quotes(None,[p],"2026-12-25",query)
+        self.assertEqual(refreshed[0]["independent_close"],100)
+        class Client:
+            def get(self,name,ticker):return response()[name]
+        states={}
+        self.assertEqual(len(collect_peers(Client(),refreshed,NOW,set(),states)),1)
+        self.assertEqual(states,{"ok":1})
+        states={}
+        self.assertEqual(collect_peers(Client(),[p],NOW,set(),states),[])
+        self.assertEqual(states,{"session_mismatch":1})
+        states={}
+        self.assertEqual(collect_peers(Client(),refresh_peer_quotes(None,[p],"2026-12-25",lambda *_:[]),NOW,set(),states),[])
+        self.assertEqual(states,{"independent_close_unavailable":1})
 if __name__=="__main__":unittest.main()
