@@ -65,7 +65,7 @@ def parse_document(html,filing,single_security):
     if filing["form"] in {"DEF 14A","10-K","10-K/A","20-F","40-F"} and single_security:
         for k,pattern in labels.items():
             found=[]
-            for row_index,row in enumerate(p.rows) if filing["form"]=="DEF 14A" else []:
+            for row_index,row in enumerate(p.rows):
                 row=[v for v in row if v]
                 if not row:continue
                 label=clean(re.sub(r"\s*\((?:\d+|\d+ (?:persons|individuals|people)|[a-z])\)\s*", " ",row[0],flags=re.I))
@@ -83,6 +83,21 @@ def parse_document(html,filing,single_security):
                 header_rows=p.tables[table] if table is not None else []
                 headers=[clean(" ".join(cells)) for cells in header_rows if not pattern.fullmatch(clean(cells[0] if cells else ""))]
                 ownership_header=any(re.search(r"\b(?:percent(?:age)? of (?:class|outstanding (?:shares|common stock))|% of class)\b",h,re.I) for h in headers) and not any(re.search(r"\bvoting (?:power|rights)|public float\b",h,re.I) for h in headers)
+                if filing["form"]!="DEF 14A" and (not ownership_header or any(re.search(r"\bclass [a-z0-9]+\b",h,re.I) for h in headers)):continue
+                # A bare percent is valid only in an explicitly labelled,
+                # unambiguous aligned ownership-percent column.
+                percent_cols=set()
+                for cells in header_rows:
+                    if len(cells)==len(row):
+                        for i,c in enumerate(cells):
+                            if re.fullmatch(r"(?:percent(?:age)? of (?:class|outstanding (?:shares|common stock))|% of class)",c,re.I):percent_cols.add(i)
+                if ownership_header and len(percent_cols)==1 and "%" not in raw:
+                    col=next(iter(percent_cols))
+                    if col==len(row)-1 and re.fullmatch(r"\d{1,3}(?:\.\d+)?",row[col]):
+                        val=float(row[col])
+                        if 0<=val<=100:
+                            found.append({**filing,"value":val,"basis":"Issuer-disclosed aggregate beneficial ownership (%)","excerpt":clean(" | ".join(row))[:450]+"; percent of class column"})
+                            continue
                 if ownership_header and row[-1]=="*" and len(legends)==1 and "%" not in raw and not re.search(r"voting|float|approximately|about",raw,re.I):
                     upper=next(iter(legends))
                     if 0<upper<=100:
@@ -132,6 +147,14 @@ def parse_document(html,filing,single_security):
                 start=max(0,re.search(pattern,t,re.I).start()-260)
                 return t[start:start+850]
             excerpts[k]=[{"source":filing["source"],"filed":filing["filed"],"form":filing["form"],"excerpt":snippet(t)} for t in matches[:2]]
+    if filing["form"] in {"10-K","10-K/A","20-F","40-F"}:
+        for i,t in enumerate(p.paragraphs):
+            if re.fullmatch(r"(?:item\s+1[. :–-]*business|business overview|overview of our business|company overview)",t,re.I):
+                for candidate in p.paragraphs[i+1:i+8]:
+                    if 65<=len(candidate)<=1000 and re.match(r"(?:we|our company|the company) (?:are|is|operate|operates|provide|provides|develop|develops|design|designs|manufacture|manufactures|sell|sells)\b",candidate,re.I):
+                        excerpts["description"]=[{**filing,"excerpt":candidate}]
+                        break
+                if "description" in excerpts:break
     return ownership,excerpts
 
 def collect(edgar,cik,ticker,exchange,single_security,sub=None,priority=False):
@@ -153,7 +176,7 @@ def collect(edgar,cik,ticker,exchange,single_security,sub=None,priority=False):
         docs.extend([x for x in fs if x["form"] in {"8-K","6-K"} and x not in docs and
                      date.fromisoformat(x["filed"])>=date.today()-timedelta(days=90)][:3])
     docs.sort(key=lambda f:f["filed"],reverse=True)
-    ownership={};history={};excerpts={};failures=[]
+    ownership={};history={};excerpts={};failures=[];description=None
     for f in docs:
         try:
             html=edgar.get_document(f["source"])
@@ -161,9 +184,11 @@ def collect(edgar,cik,ticker,exchange,single_security,sub=None,priority=False):
             for k,v in o.items():
                 ownership.setdefault(k,v)
                 history.setdefault(k,[]).append(v)
+            descriptions=q.pop("description",[])
+            if descriptions and description is None:description=descriptions[0]
             for k,v in q.items():excerpts[k]=(excerpts.get(k,[])+v)[:4]
         except Exception as exc:
             failures.append({"form":f["form"],"error_type":type(exc).__name__})
     return {"version":1,"cik":cik,"ticker":ticker,"exchange":exchange,"status":"partial" if failures else "ok","collected_at":datetime.now(timezone.utc).isoformat(),
-      "ownership":ownership,"ownership_history":history,"excerpts":excerpts,"filings":fs[:20],"document_failures":failures}
+      "ownership":ownership,"ownership_history":history,"description":description,"excerpts":excerpts,"filings":fs[:20],"document_failures":failures}
 
