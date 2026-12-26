@@ -1,0 +1,46 @@
+import unittest
+from datetime import datetime, timezone
+
+from nasdaq100_finviz_elite import make_snapshot
+
+NOW = datetime(2026, 12, 26, tzinfo=timezone.utc)
+DAY = "2026-12-24"
+HEADER = "Ticker,Exchange,Price,P/E,Forward P/E,Market Cap,EPS (ttm),Institutional Ownership,Return on Equity"
+ROW = "AAPL,NASDAQ,345.67,25,22,5020000,13.83,65.2%,41.4%"
+
+
+class CollectorTests(unittest.TestCase):
+    def setUp(self):
+        self.rows = [{"identity": {"ticker": "AAPL"}, "result": {"sec_evidence": {
+            "status": "ok", "ticker": "AAPL", "exchange": "NASDAQ", "cik": 320193}}}]
+        self.market = {"version": 2, "split_checked": True, "as_of": DAY, "records": [
+            {"ticker": "AAPL", "exchange": "NASDAQ", "as_of": DAY, "close": 345.67,
+             "security_name": "Apple common stock"}]}
+
+    def collect(self, csv_text):
+        return make_snapshot(csv_text, self.rows, self.market, "test-only", NOW)
+
+    def test_scales_millions_and_leaves_unreported_eps_forecast_empty(self):
+        snapshot, summary = self.collect(HEADER + "\n" + ROW)
+        row = snapshot["records"][0]
+        self.assertEqual(row["market_cap"], 5_020_000_000_000)
+        self.assertEqual(row["institutional_holding"], 65.2)
+        self.assertEqual(row["roe"], 41.4)
+        self.assertIsNone(row["eps_next_year"])
+        self.assertEqual(summary["matched"], 1)
+
+    def test_rejects_login_page_duplicate_ticker_and_unmatched_prices(self):
+        for text, message in [
+            ("<html>Log in</html>", "expected CSV"),
+            (HEADER + "\n" + ROW + "\n" + ROW, "duplicate"),
+            (HEADER + "\n" + ROW.replace("345.67", "300"), "No Finviz rows"),
+        ]:
+            with self.subTest(message=message), self.assertRaisesRegex(ValueError, message):
+                self.collect(text)
+
+    def test_declines_other_listings_and_stale_dates(self):
+        with self.assertRaisesRegex(ValueError, "No Finviz rows"):
+            self.collect(HEADER + "\n" + ROW.replace("NASDAQ", "NYSE"))
+        self.market["as_of"] = "2026-12-15"
+        with self.assertRaisesRegex(ValueError, "stale"):
+            self.collect(HEADER + "\n" + ROW)
