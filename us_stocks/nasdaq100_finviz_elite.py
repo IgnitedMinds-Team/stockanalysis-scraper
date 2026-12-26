@@ -17,6 +17,9 @@ from nasdaq100_guidance import roster
 
 ENDPOINT = "https://elite.finviz.com/export/screener"
 COLUMNS = "1,6,7,8,9,16,20,24,26,28,33,38,40,65,129"
+# Finviz uses NASD for Nasdaq listings in its quote and screener data.
+NASDAQ_LABELS = {"NASDAQ", "NASD"}
+KNOWN_EXCHANGE_LABELS = NASDAQ_LABELS | {"NYSE", "AMEX", "OTC"}
 METRICS = {
     "close": ("Price", 1),
     "market_cap": ("Market Cap", 1_000_000),
@@ -99,6 +102,7 @@ def make_snapshot(payload, records, market, reference, now):
         "price_mismatch", "security_type",
     ), 0)
     returned_fields = dict.fromkeys(METRICS, 0)
+    exchange_labels = dict.fromkeys(sorted(KNOWN_EXCHANGE_LABELS) + ["missing", "other"], 0)
     for raw in csv_rows:
         ticker = raw["Ticker"].strip().upper()
         if ticker not in roster_by_ticker or ticker in seen:
@@ -108,7 +112,10 @@ def make_snapshot(payload, records, market, reference, now):
         for key, value in fields.items():
             returned_fields[key] += value is not None
         evidence = roster_by_ticker[ticker]["result"]["sec_evidence"]
-        if raw["Exchange"].strip().upper() != "NASDAQ":
+        exchange = (raw["Exchange"] or "").strip().upper()
+        label = exchange if exchange in KNOWN_EXCHANGE_LABELS else ("other" if exchange else "missing")
+        exchange_labels[label] += 1
+        if exchange not in NASDAQ_LABELS:
             discrepancies["exchange"] += 1
             continue
         if evidence.get("status") != "ok" or evidence.get("ticker") != ticker or evidence.get("exchange") != "NASDAQ":
@@ -140,6 +147,7 @@ def make_snapshot(payload, records, market, reference, now):
         "roster_with_dated_quote": len(roster_by_ticker.keys() & quotes.keys()),
         "missing_metric_columns": sorted(key for key, (header, _) in METRICS.items() if header not in headers),
         "returned_fields": returned_fields,
+        "exchange_labels": {label: count for label, count in exchange_labels.items() if count},
         "fields": {key: sum(row[key] is not None for row in verified) for key in METRICS},
     }
     if not verified:
