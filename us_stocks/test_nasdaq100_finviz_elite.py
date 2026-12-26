@@ -1,7 +1,7 @@
 import unittest
 from datetime import datetime, timezone
 
-from nasdaq100_finviz_elite import NoVerifiedRows, make_snapshot
+from nasdaq100_finviz_elite import NoVerifiedRows, make_snapshot, sector_valuations
 
 NOW = datetime(2026, 12, 26, tzinfo=timezone.utc)
 DAY = "2026-12-24"
@@ -28,6 +28,19 @@ class CollectorTests(unittest.TestCase):
         self.assertEqual(row["roe"], 41.4)
         self.assertIsNone(row["eps_next_year"])
         self.assertEqual(summary["matched"], 1)
+
+    def test_sector_pe_joins_the_vendor_sector_name(self):
+        sectors = sector_valuations("Name,P/E\nTechnology,24.5\nEnergy,-")
+        for sector, expected in [(" Technology ", 24.5), ("Energy", None), ("Unknown", None)]:
+            with self.subTest(sector=sector):
+                snapshot, summary = make_snapshot(
+                    HEADER + ",Sector\n" + ROW + "," + sector, self.rows,
+                    self.market, "test-only", NOW, sectors,
+                )
+                self.assertEqual(snapshot["records"][0].get("sector_pe"), expected)
+                self.assertEqual(summary["sector_pe"], int(expected is not None))
+        with self.assertRaisesRegex(ValueError, "duplicate sector"):
+            sector_valuations("Name,P/E\nTechnology,24.5\ntechnology,24.6")
 
     def test_zero_match_summary_distinguishes_empty_export_and_price_exclusions(self):
         mismatched_row = ROW.replace("345.67", "300")
