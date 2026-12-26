@@ -19,4 +19,14 @@ class TestOwnershipRecovery(unittest.TestCase):
   self.assertEqual(parse_document(html,FILING,True)[0]['insider_holding']['upper'],1)
   self.assertEqual(parse_document(html.replace('Percent of class','Voting power'),FILING,True)[0],{})
   self.assertEqual(parse_document(html+'<p>* Less than 5%.</p>',FILING,True)[0],{})
+ def test_annual_aligned_percent_column(self):
+  f={**FILING,"form":"10-K"}
+  html='<table><tr><th>Holder</th><th>Shares</th><th>Percent of class</th></tr><tr><td>All directors and executive officers as a group</td><td>100</td><td>4.5</td></tr></table>'
+  self.assertEqual(parse_document(html,f,True)[0]["insider_holding"]["value"],4.5)
+  self.assertEqual(parse_document(html.replace("Percent of class","Voting power"),f,True)[0],{})
+  self.assertEqual(parse_document(html,f,False)[0],{})
+ def test_business_description_stays_factual(self):
+  f={**FILING,"form":"10-K"}
+  _,q=parse_document("<p>Item 1. Business</p><p>We develop and manufacture industrial components for customers in multiple geographic regions.</p>",f,True)
+  self.assertIn("description",q);self.assertNotIn("kind",q["description"][0])
 if __name__=='__main__':unittest.main()
