@@ -8,6 +8,7 @@ import sys
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
+from collections import Counter
 from finnhub_pilot import Client, numeric, object_or_empty
 from nasdaq100_guidance import roster
 
@@ -71,7 +72,7 @@ def normalize(record,responses,now):
             "debt_to_equity":value(metrics,"totalDebt/totalEquityAnnual",lambda x:numeric(x) and x>=0),
             "opm_annual":value(metrics,"operatingMarginAnnual"),"roe_ttm":value(metrics,"roeTTM")},"ok"
 
-def collect(client,records,permission,now,stage=None,peer_candidates=(),identity_probe=None):
+def collect(client,records,permission,now,stage=None,peer_candidates=(),identity_probe=None,peer_quotes=None):
     if not permission or not permission.strip():
         raise ValueError("Reviewed Finnhub usage permission required before collection")
     if len(records)!=93 or len({r["identity"]["ticker"] for r in records})!=93 or any(r["identity"]["exchange"]!="NASDAQ" for r in records):
@@ -99,8 +100,16 @@ def collect(client,records,permission,now,stage=None,peer_candidates=(),identity
     print("FINNHUB_93_COVERAGE",json.dumps(summary),flush=True)
     if not rows:raise RuntimeError("No validated Finnhub rows")
     if identity_diagnostics:print("FINNHUB_IDENTITY_DIAGNOSTICS",json.dumps(identity_diagnostics),flush=True)
-    peers=collect_peers(client,peer_candidates,now,{r["identity"]["ticker"] for r in records})
-    print("FINNHUB_PEER_COVERAGE",json.dumps({"tested":len(peer_candidates),"verified":len(peers)}),flush=True)
+    peer_states={}
+    # Refresh the independent peer closes to the dominant observed Finnhub
+    # roster session. The candidate builder's older prices are selection only.
+    if peer_quotes and peer_candidates:
+        dates=Counter(r["quote_at"][:10] for r in rows)
+        session_date=max(dates,key=lambda d:(dates[d],d))
+        peer_candidates=peer_quotes(peer_candidates,session_date)
+        print("FINNHUB_PEER_SESSION",json.dumps({"as_of":session_date,"roster_quotes":dates[session_date]}),flush=True)
+    peers=collect_peers(client,peer_candidates,now,{r["identity"]["ticker"] for r in records},peer_states)
+    print("FINNHUB_PEER_COVERAGE",json.dumps({"tested":len(peer_candidates),"verified":len(peers),"states":peer_states}),flush=True)
     if stage is not None:
         now=now() if callable(now) else now
         snapshot={"version":1,"source":SOURCE,"permission_ref":permission,
@@ -120,22 +129,51 @@ def collect(client,records,permission,now,stage=None,peer_candidates=(),identity
             finally:tmp.unlink(missing_ok=True)
     return summary
 
-def collect_peers(client,candidates,now,roster_tickers):
+def refresh_peer_quotes(session,candidates,session_date,query_fn=None):
+    from nasdaq100_market import groups,symbols_sql
+    from market import query,quote,day,SOURCE,LICENSE
+    query_fn=query_fn or query
+    d=day(session_date)
+    if len(candidates)>240:raise ValueError("Too many peer candidates")
+    by={(p["exchange"],p["ticker"]):p for p in candidates}
+    if len(by)!=len(candidates) or any(ex not in {"NASDAQ","NYSE"} for ex,t in by):raise ValueError("Invalid peer identities")
+    found={}
+    for ex in ("NASDAQ","NYSE"):
+        for batch in groups(sorted(t for e,t in by if e==ex)):
+            sql=("SELECT s.act_symbol,s.security_name,s.listing_exchange,s.is_etf,s.is_test_issue,s.last_seen,o.date,o.close,o.volume FROM ohlcv o JOIN symbol s ON s.act_symbol=o.act_symbol WHERE o.date='"+session_date+"' AND s.listing_exchange='"+ex+"' AND s.act_symbol IN ("+symbols_sql(batch)+") ORDER BY s.act_symbol")
+            for raw in query_fn(session,sql):
+                q=quote(raw,d)
+                if not q:continue
+                key=(q["exchange"],q["ticker"])
+                if q["exchange"]!=ex or q["ticker"] not in batch or key in found:raise ValueError("Invalid independent peer quote")
+                if re.search(r"\b(class|adr|ads|depositary|depository|preferred|warrants?|rights?|units?|notes?|fund|etf)\b",q["security_name"],re.I):continue
+                found[key]={"independent_close":q["close"],"independent_as_of":session_date,"independent_source":SOURCE,"independent_license":LICENSE}
+    return [{**p,**found.get(k,{"independent_close":None,"independent_as_of":None})} for k,p in by.items()]
+
+def collect_peers(client,candidates,now,roster_tickers,states=None):
     if len(candidates)>240:raise ValueError("Too many peer candidates")
     seen=set();rows=[]
+    states=states if states is not None else {}
+    def count(k):states[k]=states.get(k,0)+1
     for p in candidates:
         t,ex,cik, sic=p["ticker"],p["exchange"],p["cik"],p["sic"]
-        if t in roster_tickers or (ex,t) in seen or ex not in {"NASDAQ","NYSE"} or not re.fullmatch(r"[A-Z0-9][A-Z0-9.-]{0,15}",t) or type(cik) is not int or cik<=0 or not re.fullmatch(r"\d{4}",sic) or not positive(p["independent_close"]):raise ValueError("Invalid peer candidate")
+        if t in roster_tickers or (ex,t) in seen or ex not in {"NASDAQ","NYSE"} or not re.fullmatch(r"[A-Z0-9][A-Z0-9.-]{0,15}",t) or type(cik) is not int or cik<=0 or not re.fullmatch(r"\d{4}",sic) :raise ValueError("Invalid peer candidate")
         seen.add((ex,t))
+        if not positive(p.get("independent_close")):
+            count("independent_close_unavailable");continue
         record={"identity":{"ticker":t,"exchange":ex},"result":{"sec_evidence":{"status":"ok","ticker":t,"exchange":ex,"cik":cik}}}
         responses={}
         for endpoint in CORE:
             response=client.get(endpoint,t)
             if response[0] in ("authentication_failed","rate_limited","not_entitled"):raise RuntimeError("Finnhub peer request denied; no snapshot staged")
             responses[endpoint]=response
-        r,_=normalize(record,responses,now() if callable(now) else now)
-        if r and r["trailing_pe"] and r["quote_at"][:10]==p["independent_as_of"] and abs(r["close"]/p["independent_close"]-1)<=.005:
-            rows.append({**p,"quote_at":r["quote_at"],"close":r["close"],"eps_ttm":r["eps_ttm"],"trailing_pe":r["trailing_pe"]})
+        r,state=normalize(record,responses,now() if callable(now) else now)
+        if not r:count(state);continue
+        if not r["trailing_pe"]:count("trailing_pe_unverified");continue
+        if r["quote_at"][:10]!=p["independent_as_of"]:count("session_mismatch");continue
+        if abs(r["close"]/p["independent_close"]-1)>.005:count("close_mismatch");continue
+        count("ok")
+        rows.append({**p,"quote_at":r["quote_at"],"close":r["close"],"eps_ttm":r["eps_ttm"],"trailing_pe":r["trailing_pe"]})
     return rows
 
 def sec_probe(agent,record):
@@ -159,7 +197,9 @@ def main(root,approved_path,mode="audit",peer_path=None):
         from edgar import Edgar
         agent=Edgar(os.environ["SEC_USER_AGENT"])
         probe=lambda r:sec_probe(agent,r)
-    return collect(Client(os.environ.get("FINNHUB_API_KEY")),records,permission,lambda:datetime.now(timezone.utc),root if mode=="stage" else None,peers,probe)
+    import requests
+    with requests.Session() as session:
+        return collect(Client(os.environ.get("FINNHUB_API_KEY")),records,permission,lambda:datetime.now(timezone.utc),root if mode=="stage" else None,peers,probe,lambda candidates,as_of:refresh_peer_quotes(session,candidates,as_of))
 
 if __name__=="__main__":
     main(*sys.argv[1:])

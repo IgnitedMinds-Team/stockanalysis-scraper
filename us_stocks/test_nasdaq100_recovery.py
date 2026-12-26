@@ -71,3 +71,12 @@ class Evidence(unittest.TestCase):
   with tempfile.TemporaryDirectory() as d:
    p=Path(d)/"part-0.json";write_shard(p,data);self.assertEqual(decode(p),data)
 if __name__=="__main__":unittest.main()
+
+class ROEPrecision(unittest.TestCase):
+ def test_same_filing_parent_equity(self):
+  from precision import annual_proofs
+  d='2025-12-31';prior='2024-12-31';start='2025-01-01';base={'form':'10-K','filed':'2026-02-01','accn':'0000000001-26-000001'}
+  facts={'NetIncomeLoss':{'units':{'USD':[{**base,'start':start,'end':d,'val':-5}]}},'StockholdersEquity':{'units':{'USD':[{**base,'end':d,'val':100},{**base,'end':prior,'val':80}]}}}
+  p=annual_proofs(facts,'USD',[d]);self.assertEqual(p[d]['roe']['prior_equity']['value'],80)
+  facts['StockholdersEquity']['units']['USD'][1]['accn']='0000000001-26-000002'
+  self.assertNotIn('roe',annual_proofs(facts,'USD',[d]).get(d,{}))

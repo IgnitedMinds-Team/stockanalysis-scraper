@@ -69,7 +69,7 @@ def enrich(record,agent,research_fn=collect_research,precision_fn=collect_precis
         p=precision_fn(agent.last_facts,int(prior["cik"]),currency,list(periods))
         oldp=old.get("metric_precision") or {}
         if oldp.get("currency")==p.get("currency") and oldp.get("cik")==p.get("cik"):
-            p["annual"]={**oldp.get("annual",{}),**p.get("annual",{})}
+            p["annual"]={d:{**oldp.get("annual",{}).get(d,{}),**p.get("annual",{}).get(d,{})} for d in set(oldp.get("annual",{}))|set(p.get("annual",{}))}
             if not p.get("common_ttm"):p["common_ttm"]=oldp.get("common_ttm")
         merged["metric_precision"]=p
         precision_ok=True
@@ -82,6 +82,7 @@ def enrich(record,agent,research_fn=collect_research,precision_fn=collect_precis
             if oldr.get("cik")==evidence.get("cik") and oldr.get("ticker")==evidence.get("ticker"):
                 for k in ("ownership","ownership_history","excerpts"):
                     evidence[k]={**oldr.get(k,{}),**evidence.get(k,{})}
+                if not evidence.get("description"):evidence["description"]=oldr.get("description")
             merged["sec_research"]=evidence
         research_ok=evidence.get("status")=="ok"
     except Exception:research_ok=False
