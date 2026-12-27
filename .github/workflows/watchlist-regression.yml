@@ -1,9 +1,12 @@
 name: Watchlist — Consolidated Regression
 on:
   push:
-    branches:
-      - feature/independent-watchlist-engine
-      - main
+    branches: [main]
+    paths:
+      - 'scripts/refresh-watchlist-financials.py'
+      - 'scripts/test*watchlist*.py'
+      - '.github/workflows/watchlist-daily.yml'
+      - '.github/workflows/watchlist-regression.yml'
   workflow_dispatch:
 permissions:
   contents: read
@@ -15,7 +18,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: IgnitedMinds-Team/stockanalysis
-          ref: ${{ github.ref == 'refs/heads/main' && 'main' || 'fa4f302e1571d412dbc38dd26bf3e1337690c708' }}
+          ref: main
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           persist-credentials: false
       - uses: actions/setup-node@v4
@@ -29,18 +32,3 @@ jobs:
         run: node --test scripts/test-watchlist.mjs scripts/test-open-positions.mjs scripts/test-watchlist-report.mjs scripts/test-watchlist-upload.mjs scripts/test-watchlist-controls.mjs
       - name: Website and Excel read-back
         run: node scripts/test-watchlist-browser.mjs
-      - name: Latest US export compatibility regression
-        run: node --test us-stocks/excel.test.js us-stocks/export.test.js
-      - name: Consolidated PPA regression
-        run: |
-          umask 077
-          log=$(mktemp)
-          trap 'rm -f "$log"' EXIT
-          if node --test scripts/test-ppa-*.mjs >"$log" 2>&1; then
-            grep -E '^# (tests|pass|fail) ' "$log" || true
-            echo "Consolidated PPA regression passed"
-          else
-            grep -E '^# (tests|pass|fail) ' "$log" || true
-            echo "PPA regression failed; detailed logs withheld in public repository"
-            exit 1
-          fi

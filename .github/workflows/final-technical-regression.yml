@@ -1,6 +1,11 @@
 name: EquiSight Combined Release Regression
 on:
   workflow_dispatch:
+    inputs:
+      live_amfi:
+        description: Verify live AMFI TER on demand
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -18,18 +23,22 @@ jobs:
           path: private-app
       - uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version: '24'
       - name: Install test dependencies
         working-directory: private-app
         run: npm install --no-save --package-lock=false playwright@1.58.2 exceljs@4.4.0
-      - name: Run PPA and historical replay regression
+      - name: Chromium setup
+        working-directory: private-app
+        run: npx playwright install --with-deps chromium
+      - name: Run PPA, Pre-IPO and historical replay regression
         working-directory: private-app
         shell: bash
         run: |
           set -euo pipefail
           log=$(mktemp)
           trap 'rm -f "$log"' EXIT
-          for test in scripts/test-ppa-*.mjs research/ppa/*.test.mjs; do
+          for test in scripts/test-portfolio-*.mjs scripts/test-ppa-*.mjs research/ppa/*.test.mjs scripts/test-pre-ipo-research-list.cjs scripts/test-preipo-share-peg.mjs; do
+            [[ "$(basename "$test")" == test-portfolio-browser.mjs ]] && continue
             if ! node "$test" >"$log" 2>&1; then
               echo "::error::Failed $(basename "$test"); private details withheld."
               exit 1
@@ -43,9 +52,40 @@ jobs:
             echo "::error::Technical regression failed; private details withheld."
             exit 1
           fi
-      - name: Chromium setup
+      - name: Workspace authentication regression
         working-directory: private-app
-        run: npx playwright install --with-deps chromium
+        run: |
+          for test in lib/workspace-*.test.js; do
+            if ! node "$test" >"$RUNNER_TEMP/workspace-auth.log" 2>&1; then
+              echo "::error::Failed $(basename "$test"); private details withheld."
+              exit 1
+            fi
+            echo "PASS $(basename "$test")"
+          done
+      - name: Synthetic Excel export read-back
+        working-directory: private-app
+        env:
+          PPA_SYNTHETIC_PREVIEW: '1'
+        run: |
+          if ! node scripts/test-ppa-experimental-export.mjs >"$RUNNER_TEMP/ppa-excel.log" 2>&1; then
+            echo "::error::PPA synthetic Excel regression failed; private details withheld."
+            exit 1
+          fi
+      - name: Verify live AMFI TER (optional)
+        if: inputs.live_amfi == true
+        working-directory: private-app
+        shell: bash
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import {fetchAmfiTer} from './lib/portfolio-amfi-ter.js';
+          import {fundExpenseEvidence} from './lib/portfolio-phase31.js';
+          const isin='INF277KA1976',now=Date.now();
+          const records=await fetchAmfiTer(isin,{now});
+          const valid=records.map(record=>fundExpenseEvidence(record,{isin,now})).filter(Boolean).sort((a,b)=>b.terDate.localeCompare(a.terDate));
+          assert.ok(valid.length,'Live AMFI exact-scheme TER not retrieved.');
+          console.log('Verified live AMFI TER date:',valid[0].terDate,'TER:',valid[0].ter);
+          JS
       - name: Website and chart browser regression
         working-directory: private-app
         run: |
@@ -58,4 +98,4 @@ jobs:
           done
       - name: Cleanup private checkout and logs
         if: always()
-        run: rm -rf private-app "$RUNNER_TEMP/technical.log" "$RUNNER_TEMP/browser.log"
+        run: rm -rf private-app "$RUNNER_TEMP/technical.log" "$RUNNER_TEMP/browser.log" "$RUNNER_TEMP/workspace-auth.log" "$RUNNER_TEMP/ppa-excel.log"
