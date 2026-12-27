@@ -6,6 +6,10 @@ on:
         description: Publish the validated snapshot to the private data branch
         type: boolean
         default: false
+      history_only:
+        description: Collect verified daily chart history instead of the financial snapshot
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -15,7 +19,7 @@ jobs:
   collect:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 25
     environment: us-private-collection
     steps:
       - uses: actions/checkout@v4
@@ -46,6 +50,7 @@ jobs:
         with:
           node-version: '22'
       - name: Audit verified Finviz coverage
+        if: ${{ ! inputs.history_only }}
         env:
           FINVIZ_API_TOKEN: ${{ secrets.FINVIZ_API_TOKEN }}
           US_FINVIZ_PERMISSION_REF: ${{ vars.US_FINVIZ_PERMISSION_REF }}
@@ -59,7 +64,7 @@ jobs:
           node --input-type=module -e 'import {NASDAQ100_MEMBERS} from "./private-app/us-stocks/nasdaq100.js";console.log(JSON.stringify(NASDAQ100_MEMBERS.map(([ticker])=>ticker)))' > "$RUNNER_TEMP/finviz-roster.json"
           python us_stocks/nasdaq100_finviz_elite.py private-data/us-data/v1/themes/nasdaq100 "$RUNNER_TEMP/finviz-roster.json" "$RUNNER_TEMP/finviz-market.json"
       - name: Validate consumer and publish only the snapshot
-        if: inputs.publish
+        if: inputs.publish && !inputs.history_only
         env:
           US_FINVIZ_PERMISSION_REF: ${{ vars.US_FINVIZ_PERMISSION_REF }}
           US_GITHUB_DATA_TOKEN: ${{ secrets.US_GITHUB_DATA_TOKEN }}
@@ -75,6 +80,38 @@ jobs:
           echo "::add-mask::$auth"
           export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
           git -C private-data push origin HEAD:refs/heads/us-stock-data
+      - name: Collect verified daily chart history
+        if: inputs.history_only
+        env:
+          FINVIZ_API_TOKEN: ${{ secrets.FINVIZ_API_TOKEN }}
+          US_FINVIZ_PERMISSION_REF: ${{ vars.US_FINVIZ_PERMISSION_REF }}
+          PUBLISH: ${{ inputs.publish }}
+        run: |
+          if [ "$PUBLISH" = true ]; then
+            test -n "$US_FINVIZ_PERMISSION_REF"
+          else
+            export US_FINVIZ_PERMISSION_REF="${US_FINVIZ_PERMISSION_REF:-finviz-elite-validation}"
+          fi
+          node --input-type=module -e 'import {NASDAQ100_MEMBERS} from "./private-app/us-stocks/nasdaq100.js";console.log(JSON.stringify(NASDAQ100_MEMBERS.map(([ticker])=>ticker)))' > "$RUNNER_TEMP/finviz-roster.json"
+          python -m unittest discover -s us_stocks -p 'test_nasdaq100_finviz_history.py'
+          python us_stocks/nasdaq100_finviz_history.py private-data/us-data/v1/themes/nasdaq100 "$RUNNER_TEMP/finviz-roster.json" "$RUNNER_TEMP/finviz-history"
+      - name: Publish only verified daily chart history
+        if: inputs.publish && inputs.history_only
+        env:
+          US_FINVIZ_PERMISSION_REF: ${{ vars.US_FINVIZ_PERMISSION_REF }}
+          US_GITHUB_DATA_TOKEN: ${{ secrets.US_GITHUB_DATA_TOKEN }}
+        run: |
+          dir=us-data/v1/themes/nasdaq100/history
+          mkdir -p "private-data/$dir"
+          node --input-type=module -e 'import fs from "node:fs";import path from "node:path";import {licensedHistory} from "./private-app/us-stocks/licensed-history.js";const [input,output]=process.argv.slice(1);for(const file of fs.readdirSync(input)){if(!/^[A-Z0-9][A-Z0-9.-]{0,24}\.json$/.test(file))throw Error("Invalid history filename");const p=JSON.parse(fs.readFileSync(path.join(input,file)));if(!licensedHistory(p,"NASDAQ",file.slice(0,-5)))throw Error("History consumer rejected data");const dest=path.join(output,file);if(fs.existsSync(dest)){const old=JSON.parse(fs.readFileSync(dest));if(old.as_of>p.as_of||Date.parse(old.collected_at)>Date.parse(p.collected_at))continue;}fs.copyFileSync(path.join(input,file),dest);}' "$RUNNER_TEMP/finviz-history" "private-data/$dir"
+          git -C private-data add -- "$dir"
+          if git -C private-data diff --cached --quiet; then exit 0; fi
+          if git -C private-data diff --cached --name-only | grep -v "^$dir/"; then exit 1; fi
+          git -C private-data -c user.name='EquiSight collector' -c user.email='actions@users.noreply.github.com' commit -m 'Update verified licensed daily price history'
+          auth="$(printf 'x-access-token:%s' "$US_GITHUB_DATA_TOKEN" | base64 -w0)"
+          echo "::add-mask::$auth"
+          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
+          git -C private-data push origin HEAD:refs/heads/us-stock-data
       - name: Clean private files
         if: always()
-        run: rm -rf private-app private-data "$RUNNER_TEMP/finviz-roster.json" "$RUNNER_TEMP/finviz-market.json"
+        run: rm -rf private-app private-data "$RUNNER_TEMP/finviz-roster.json" "$RUNNER_TEMP/finviz-market.json" "$RUNNER_TEMP/finviz-history"
