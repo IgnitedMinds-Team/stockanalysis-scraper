@@ -3,6 +3,14 @@ on:
   push:
     branches: [main]
     paths: ['scripts/**', 'requirements*.txt', '.github/workflows/test-scraper.yml']
+  pull_request:
+    paths:
+      - 'scripts/history_service_client.py'
+      - 'scripts/refresh-all-financials.py'
+      - 'scripts/safe_progress.py'
+      - 'scripts/test_history_service_auth.py'
+      - '.github/workflows/theme-based-scraping.yml'
+      - '.github/workflows/test-scraper.yml'
   workflow_dispatch:
     inputs:
       browser_audit:
@@ -47,7 +55,7 @@ jobs:
           umask 077
           log=$(mktemp)
           trap 'rm -f "$log"' EXIT
-          if ! node --test scripts/test-isolated-datasets.mjs scripts/test-refresh-routing.mjs scripts/test-portfolio-isolation.mjs scripts/test-community-technical.mjs >"$log" 2>&1; then
+          if ! node --test scripts/test-isolated-datasets.mjs scripts/test-refresh-routing.mjs scripts/test-portfolio-isolation.mjs scripts/test-community-technical.mjs lib/history-service-auth.test.js scripts/test-ppa-history-source-policy.mjs >"$log" 2>&1; then
             grep -E '^not ok [0-9]+ - (large-cap|mid-cap|small-cap|Themes files|Inline JavaScript|Backend and refresh)' "$log" || true
             echo 'Integration validation failed; private details withheld.'
             exit 1
