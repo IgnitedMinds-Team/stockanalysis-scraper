@@ -2,12 +2,13 @@
 """Refresh the expanded EquiSight universe using the website history API."""
 # Trigger authenticated Premium PEG retry workflow for the 2026-11-03 update.
 import json, os, time, datetime, urllib.request, urllib.error, re, html
+from history_service_client import HistoryClient, HistoryAuthenticationError
 from pathlib import Path
 
 DATA = Path("data/investments-2026-10-16.json")
 FALLBACK = Path("original-screener-stocks.json")
 REPORT = Path("data/financial-refresh-status.json")
-API = os.getenv("HISTORY_API", "https://ignited-minds.de/stockanalysis/api/history")
+client = HistoryClient()
 records = json.loads(DATA.read_text(encoding="utf-8"))
 fallback = json.loads(FALLBACK.read_text(encoding="utf-8"))
 record_keys = {(r["company"], r["theme"]) for r in records}
@@ -26,6 +27,13 @@ RETRY_COMPANIES=set(json.loads(os.getenv('REFRESH_COMPANIES','[]') or '[]'))
 selected=[company for company in records if (not THEMES or company.get('theme') in THEMES) and (not RETRY_COMPANIES or company.get('company') in RETRY_COMPANIES) and str(company.get('screener_url') or '').startswith('https://www.screener.in/company/')] # Exclude candidates with unverified source identity
 if RETRY_COMPANIES and not RETRY_COMPANIES.issubset({company['company'] for company in selected}):raise SystemExit('Retry list contains unknown or out-of-theme companies')
 print('Financial refresh scope:', ', '.join(sorted(THEMES)) if THEMES else 'all themes', '·',len(selected),'companies',flush=True)
+# Fail before creating per-company requests or writing the data if authentication is broken.
+try:
+    client.preflight()
+except HistoryAuthenticationError as exc:
+    print("SAFE_HISTORY_AUTH_FAILED", exc.reason, flush=True)
+    raise SystemExit(1)
+print("SAFE_HISTORY_AUTH_OK", flush=True)
 TOKEN=os.getenv("GITHUB_TOKEN","")
 REQUEST_ID=os.getenv("REQUEST_ID","")
 ISSUE_NUMBER=None
@@ -92,12 +100,9 @@ def fetch_company(company):
     if not url or not url.startswith('https://www.screener.in/company/'):
         return company,{},'No verified source URL'
     try:
-        payload=json.dumps({'url':url}).encode('utf-8')
-        req=urllib.request.Request(API,data=payload,headers={'Content-Type':'application/json','Accept':'application/json','User-Agent':'StockAnalysisResearchBot/1.0'},method='POST')
         for attempt in range(3):
             try:
-                with urllib.request.urlopen(req, timeout=35) as response:
-                    result = json.load(response)
+                result=client.fetch(url)
                 break
             except urllib.error.HTTPError as error:
                 if error.code != 429 or attempt == 2:
@@ -127,10 +132,14 @@ def fetch_company(company):
             raise ValueError('Financial history source basis mismatch')
         allowed.update(financial_basis=basis,financial_source_url=source_url,financial_source_current=True)
         return company,allowed,''
+    except HistoryAuthenticationError as exc:
+        # Never silently turn a job-wide authorization issue into company failures.
+        print("SAFE_HISTORY_AUTH_FAILED",exc.reason,flush=True)
+        raise
     except urllib.error.HTTPError as exc:
         try:
             failure=json.loads(exc.read().decode('utf-8','replace'))
-            detail=failure.get('detail') or failure.get('upstream_status') or failure.get('message') or ''
+            detail=failure.get('upstream_status') or failure.get('message') or ''
         except Exception:
             detail=''
         return company,{},('HTTP '+str(exc.code)+' '+str(detail))[:180]
@@ -157,7 +166,7 @@ with ThreadPoolExecutor(max_workers=max(1,min(4,int(os.getenv('HISTORY_WORKERS',
                 target.update(allowed)
             updated.append(company['company'])
         progress(index,company['company'],'failed' if error and error!='cached' else 'updated')
-        reason=('rate_limited' if '429' in error else 'access_denied' if '403' in error else 'timeout' if 'timeout' in error.lower() else 'extraction_failed' if error and error!='cached' else '')
+        reason=('rate_limited' if '429' in error else 'access_denied' if '403' in error or '401' in error else 'timeout' if 'timeout' in error.lower() or 'timed out' in error.lower() else 'api_unavailable' if 'HTTP 502' in error or 'HTTP 503' in error else 'extraction_failed' if error and error!='cached' else '')
         print('PRIVATE_PROGRESS '+json.dumps({'company':company['company'],'status':'cached' if error=='cached' else 'failed' if error else 'success','metrics':sorted(allowed),'reason':reason},ensure_ascii=False),flush=True)
         print('SAFE_PROGRESS',index,len(selected),len(updated),0,len(errors),len(cached),0,flush=True)
         print('History',index,'/',len(selected),company['company'],flush=True)
@@ -165,6 +174,14 @@ if errors:
     from collections import Counter
     kinds=Counter(item['reason'] for item in errors)
     print('Financial history error summary:',json.dumps(kinds.most_common(8),ensure_ascii=False),flush=True)
+    for reason,total in Counter(
+        'rate_limited' if '429' in item['reason'] else
+        'access_denied' if '403' in item['reason'] or '401' in item['reason'] else
+        'timeout' if 'timeout' in item['reason'].lower() or 'timed out' in item['reason'].lower() else
+        'api_unavailable' if 'HTTP 502' in item['reason'] or 'HTTP 503' in item['reason'] else
+        'extraction_failed' for item in errors
+    ).items():
+        print('SAFE_HISTORY_FAILURE',reason,total,flush=True)
 if not updated and not cached and not RETRY_COMPANIES:
     raise SystemExit("No valid company refreshes; previous published data kept unchanged. See error summary above.")
 if RETRY_COMPANIES and not updated and not cached:

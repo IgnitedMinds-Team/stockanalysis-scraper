@@ -96,6 +96,9 @@ jobs:
         run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
   financial:
     name: Financial history and Premium ratios
+    permissions:
+      contents: read
+      id-token: write
     needs: plan
     runs-on: ubuntu-24.04
     timeout-minutes: 240
@@ -387,6 +390,9 @@ jobs:
           git push origin --delete "equisight-refresh-staging/${GITHUB_RUN_ID}/financial" "equisight-refresh-staging/${GITHUB_RUN_ID}/research" >/dev/null 2>&1 || echo "::warning::Private staging cleanup failed; published data is unaffected."
 
   collect:
+    permissions:
+      contents: read
+      id-token: write
     if: github.ref == 'refs/heads/main' && inputs.engine != 'milestones' && inputs.engine != 'unified' && inputs.engine != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 350

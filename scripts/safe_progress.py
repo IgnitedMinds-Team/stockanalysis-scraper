@@ -75,6 +75,17 @@ def main():
                                 private.flush()
                         except (ValueError, TypeError):
                             pass
+                    if args.engine == "history":
+                        if line.strip() == "SAFE_HISTORY_AUTH_OK":
+                            print("History API service authentication verified.", flush=True)
+                        elif line.strip() in ("SAFE_HISTORY_AUTH_FAILED oidc_identity_unavailable", "SAFE_HISTORY_AUTH_FAILED service_identity_rejected", "SAFE_HISTORY_AUTH_FAILED probe_failed"):
+                            reason = line.strip().split()[-1]
+                            message = {"oidc_identity_unavailable": "GitHub OIDC identity unavailable; check id-token permission.", "service_identity_rejected": "History API rejected service identity; check the deployed API and workflow trust.", "probe_failed": "History API authentication preflight failed; check the API deployment and connectivity."}[reason]
+                            print(message + " Refresh aborted.", flush=True)
+                        else:
+                            failure = re.fullmatch(r"SAFE_HISTORY_FAILURE (rate_limited|access_denied|timeout|api_unavailable|extraction_failed) (\d{1,6})", line.strip())
+                            if failure:
+                                print(f"History refresh failure category: {failure.group(1)} ({int(failure.group(2))} companies).", flush=True)
                     if args.engine == "market-cap":
                         master = re.fullmatch(r"SAFE_MASTER (nse|bse) (\d{1,6})", line.strip())
                         unavailable = re.fullmatch(r"SAFE_MASTER_UNAVAILABLE (nse|bse)", line.strip())
