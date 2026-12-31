@@ -31,3 +31,14 @@ for(const exchange of ['NYSE','NASDAQ']){
    maxPageBytes:Math.max(...pageSizes)};
  console.log('US_SCREEN_AUDIT '+JSON.stringify(summary));
 }
+
+// Candidate branches with thematic screening also receive a live, read-only
+// per-theme audit. Older app revisions remain supported.
+const themeAudit=path.join(app,'scripts','audit-us-themes.mjs');
+const {access}=await import('node:fs/promises');
+const hasThemes=await access(themeAudit).then(()=>true,()=>false);
+if(hasThemes){
+ const {spawnSync}=await import('node:child_process');
+ const result=spawnSync(process.execPath,['--max-old-space-size=4096',themeAudit],{stdio:'inherit',env:process.env});
+ if(result.error||result.status!==0)throw Error('Production theme audit failed');
+}
