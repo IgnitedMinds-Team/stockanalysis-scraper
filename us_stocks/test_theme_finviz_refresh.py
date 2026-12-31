@@ -34,5 +34,10 @@ class TestThemeRefresh(unittest.TestCase):
         self.assertEqual((progress[-1]["processed"],progress[-1]["updated"],progress[-1]["failed"]),(3,2,1))
         with self.assertRaises(ValueError):
             collect(roster,"test","approved","quantum-computing","22222222-2222-4222-8222-222222222222",progress.append,load=load,groups={},prior=first,retry_from="wrong")
+    def test_nyse_american_is_not_nyse(self):
+        roster=[{"ticker":"QNC","identity":{"exchange":"NYSE AMERICAN","cik":2106613}}]
+        result,_=self.run_collect(roster,"QNC,AMEX,1.3,0,0,100,0,Technology\n")
+        self.assertEqual(result["records"][0]["exchange"],"NYSE AMERICAN")
+        with self.assertRaises(ValueError): self.run_collect(roster,"QNC,NYSE,1.3,0,0,100,0,Technology\n")
 if __name__=="__main__": unittest.main()
 
