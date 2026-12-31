@@ -10,6 +10,10 @@ on:
       request_id:
         type: string
         required: true
+      retry_from:
+        type: string
+        required: false
+        default: ""
 permissions:
   contents: read
 concurrency:
@@ -67,12 +71,13 @@ jobs:
           US_GITHUB_DATA_TOKEN: ${{ secrets.US_GITHUB_DATA_TOKEN }}
           THEME: ${{ inputs.theme }}
           REQUEST_ID: ${{ inputs.request_id }}
+          RETRY_FROM: ${{ inputs.retry_from }}
         run: |
           test -n "$US_GITHUB_DATA_TOKEN"
           auth="$(printf 'x-access-token:%s' "$US_GITHUB_DATA_TOKEN" | base64 -w0)"
           echo "::add-mask::$auth"
           export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
-          python us_stocks/theme_finviz_refresh.py private-data "$RUNNER_TEMP/theme-roster.json" "$RUNNER_TEMP/theme-finviz.json" "$THEME" "$REQUEST_ID"
+          python us_stocks/theme_finviz_refresh.py private-data "$RUNNER_TEMP/theme-roster.json" "$RUNNER_TEMP/theme-finviz.json" "$THEME" "$REQUEST_ID" "$RETRY_FROM"
       - name: Precompute and validate complete theme screen
         env:
           US_FINVIZ_PERMISSION_REF: ${{ vars.US_FINVIZ_PERMISSION_REF }}
@@ -100,3 +105,4 @@ jobs:
       - name: Clean private files
         if: always()
         run: rm -rf private-app private-data "$RUNNER_TEMP/theme-roster.json" "$RUNNER_TEMP/theme-finviz.json"
+
