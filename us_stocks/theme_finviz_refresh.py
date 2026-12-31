@@ -13,7 +13,7 @@ from nasdaq100_finviz_elite import METRICS, fetch, fetch_csv, GROUPS_ENDPOINT, s
 THEMES = {"nasdaq100", "quantum-computing", "semiconductors", "longevity"}
 BATCH = 25
 
-def collect(roster, token, permission, theme, request_id, progress, load=fetch, groups=None):
+def collect(roster, token, permission, theme, request_id, progress, load=fetch, groups=None, prior=None, retry_from=""):
     if theme not in THEMES or not re.fullmatch(r"[a-f0-9-]{36}", request_id) or not permission:
         raise ValueError("Invalid collection authorization or request")
     tickers = {r["ticker"]: r["identity"] for r in roster}
@@ -24,10 +24,25 @@ def collect(roster, token, permission, theme, request_id, progress, load=fetch, 
     records, failed = [], []
     now = datetime.now(timezone.utc)
     day = now.date().isoformat()
+    names = list(tickers)
+    if retry_from:
+        if not prior or prior.get("request_id") != retry_from or prior.get("theme") != theme or prior.get("version") != 1 or prior.get("source") != "https://finviz.com/" or prior.get("permission_ref") != permission or prior.get("total") != len(tickers):
+            raise ValueError("Previous refresh no longer matches; run a full refresh")
+        old_records, old_failed = prior.get("records", []), prior.get("failed_tickers", [])
+        coverage = [r["ticker"] for r in old_records] + old_failed
+        if not old_failed or len(coverage) != len(tickers) or set(coverage) != set(tickers):
+            raise ValueError("Invalid previous failed-company roster; run a full refresh")
+        for r in old_records:
+            identity = tickers.get(r["ticker"])
+            observed = r.get("collected_at", prior["collected_at"])
+            timestamp = datetime.fromisoformat(observed)
+            if not identity or identity["cik"] != r["cik"] or identity["exchange"] != r["exchange"] or timestamp > now or (now-timestamp).total_seconds() > 7*86400 or timestamp.date().isoformat() != r["as_of"]:
+                raise ValueError("Previous successful records expired or identity changed; run a full refresh")
+            records.append({**r,"collected_at":observed})
+        names = old_failed
     def report():
         progress(dict(theme=theme,request_id=request_id,total=len(tickers),processed=len(records)+len(failed),updated=len(records),failed=len(failed)))
     report()
-    names = list(tickers)
     for offset in range(0,len(names),BATCH):
         batch = names[offset:offset+BATCH]
         rows = csv.DictReader(io.StringIO(load(batch, token)))
@@ -41,7 +56,7 @@ def collect(roster, token, permission, theme, request_id, progress, load=fetch, 
             seen.add(ticker)
             identity = tickers[ticker]
             label = (raw["Exchange"] or "").strip().upper()
-            exchange = "NASDAQ" if label in {"NASDAQ","NASD"} else label
+            exchange = {"NASD":"NASDAQ","AMEX":"NYSE AMERICAN","NYSE MKT":"NYSE AMERICAN","NYSEAMERICAN":"NYSE AMERICAN","NYSE AMERICAN LLC":"NYSE AMERICAN"}.get(label,label)
             fields = {k:number(raw.get(header),scale) for k,(header,scale) in METRICS.items()}
             if not identity or exchange != identity["exchange"] or not fields["close"] or fields["close"] <= 0:
                 failed.append(ticker)
@@ -56,9 +71,9 @@ def collect(roster, token, permission, theme, request_id, progress, load=fetch, 
         report()
     if not records:
         raise ValueError("No verified selected companies returned usable data; existing snapshot retained")
-    return dict(version=1,theme=theme,request_id=request_id,source="https://finviz.com/",permission_ref=permission,as_of=day,collected_at=now.isoformat(),total=len(tickers),records=records,failed_tickers=failed)
+    return dict(version=1,theme=theme,request_id=request_id,source="https://finviz.com/",permission_ref=permission,as_of=day,collected_at=now.isoformat(),total=len(tickers),records=records,failed_tickers=failed,**({"retry_from":retry_from} if retry_from else {}))
 
-def main(root, roster_path, output, theme, request_id):
+def main(root, roster_path, output, theme, request_id, retry_from=""):
     root, output = Path(root), Path(output)
     if theme not in THEMES: raise ValueError("Unknown theme")
     token, permission = os.environ.get("FINVIZ_API_TOKEN"), os.environ.get("US_FINVIZ_PERMISSION_REF")
@@ -74,7 +89,9 @@ def main(root, roster_path, output, theme, request_id):
             subprocess.run(["git","-C",str(root),"-c","user.name=EquiSight collector","-c","user.email=actions@users.noreply.github.com","commit","-m","US theme collection progress"],check=True,capture_output=True)
             subprocess.run(["git","-C",str(root),"push","origin","HEAD:refs/heads/us-stock-data"],check=True,capture_output=True)
         print("US_THEME_PROGRESS",p["processed"],p["total"],p["updated"],p["failed"],flush=True)
-    snapshot=collect(json.loads(Path(roster_path).read_text()),token,permission,theme,request_id,progress)
+    previous=root / "us-data/v1/themes" / theme / "finviz-refresh.json"
+    prior=json.loads(previous.read_text()) if retry_from and previous.is_file() else None
+    snapshot=collect(json.loads(Path(roster_path).read_text()),token,permission,theme,request_id,progress,prior=prior,retry_from=retry_from)
     output.write_text(json.dumps(snapshot,separators=(",",":"),allow_nan=False)+"\n")
 
 if __name__ == "__main__":
@@ -82,3 +99,4 @@ if __name__ == "__main__":
         main(*sys.argv[1:])
     except (ValueError,subprocess.CalledProcessError) as exc:
         sys.exit(str(exc) if isinstance(exc,ValueError) else "Private progress publication failed")
+

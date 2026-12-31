@@ -1,6 +1,9 @@
 name: US Screener - Selected theme market refresh
-run-name: US theme refresh ${{ inputs.theme }} ${{ inputs.request_id }}
+run-name: US theme refresh ${{ inputs.theme || 'quantum-computing' }} ${{ inputs.request_id || github.sha }}
 on:
+  push:
+    branches: [main]
+    paths: ['us_stocks/theme_listing_recovery.py']
   workflow_dispatch:
     inputs:
       theme:
@@ -10,6 +13,10 @@ on:
       request_id:
         type: string
         required: true
+      retry_from:
+        type: string
+        required: false
+        default: ""
 permissions:
   contents: read
 concurrency:
@@ -21,6 +28,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     environment: us-private-collection
+    env:
+      THEME: ${{ inputs.theme || 'quantum-computing' }}
+      RETRY_FROM: ${{ inputs.retry_from }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -51,33 +61,45 @@ jobs:
             /us-data/v1/market/
             /us-data/v1/themes/
           path: private-data
-      - name: Validate selected roster
+      - name: Initialize refresh request
         env:
-          THEME: ${{ inputs.theme }}
-          REQUEST_ID: ${{ inputs.request_id }}
+          REQUEST_INPUT: ${{ inputs.request_id }}
+        run: |
+          request="$REQUEST_INPUT"
+          if [[ -z "$request" ]]; then request="$(python -c 'import uuid; print(uuid.uuid4())')"; fi
+          [[ "$request" =~ ^[a-f0-9-]{36}$ ]]
+          echo "REQUEST_ID=$request" >> "$GITHUB_ENV"
+      - name: Recover missing selected listings
+        env:
+          SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT || vars.SEC_USER_AGENT }}
+        run: |
+          python -m pip install --quiet requests
+          if [[ "$THEME" != nasdaq100 ]]; then
+            node --input-type=module -e 'import {themeListingEntries} from "./private-app/us-stocks/theme-listings.js";console.log(JSON.stringify(Object.fromEntries(themeListingEntries(process.env.THEME).map(({ticker,...v})=>[ticker,v]))))' > "$RUNNER_TEMP/listing-registry.json"
+            python us_stocks/theme_listing_recovery.py "$RUNNER_TEMP/listing-registry.json" private-data "$THEME"
+          fi
+      - name: Validate selected roster
         run: |
           case "$THEME" in nasdaq100|quantum-computing|semiconductors|longevity) ;; *) exit 1 ;; esac
           [[ "$REQUEST_ID" =~ ^[a-f0-9-]{36}$ ]]
           node private-app/us-stocks/theme-refresh-roster.js private-data/us-data/v1 "$THEME" > "$RUNNER_TEMP/theme-roster.json"
           python -m unittest discover -s us_stocks -p 'test_theme_finviz_refresh.py'
+          python -m unittest discover -s us_stocks -p 'test_theme_listing_recovery.py'
       - name: Collect selected US companies
         env:
           FINVIZ_API_TOKEN: ${{ secrets.FINVIZ_API_TOKEN }}
           US_FINVIZ_PERMISSION_REF: ${{ vars.US_FINVIZ_PERMISSION_REF }}
           US_GITHUB_DATA_TOKEN: ${{ secrets.US_GITHUB_DATA_TOKEN }}
-          THEME: ${{ inputs.theme }}
-          REQUEST_ID: ${{ inputs.request_id }}
         run: |
           test -n "$US_GITHUB_DATA_TOKEN"
           auth="$(printf 'x-access-token:%s' "$US_GITHUB_DATA_TOKEN" | base64 -w0)"
           echo "::add-mask::$auth"
           export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
-          python us_stocks/theme_finviz_refresh.py private-data "$RUNNER_TEMP/theme-roster.json" "$RUNNER_TEMP/theme-finviz.json" "$THEME" "$REQUEST_ID"
+          python us_stocks/theme_finviz_refresh.py private-data "$RUNNER_TEMP/theme-roster.json" "$RUNNER_TEMP/theme-finviz.json" "$THEME" "$REQUEST_ID" "$RETRY_FROM"
       - name: Precompute and validate complete theme screen
         env:
           US_FINVIZ_PERMISSION_REF: ${{ vars.US_FINVIZ_PERMISSION_REF }}
           US_FINNHUB_PERMISSION_REF: ${{ vars.US_FINNHUB_PERMISSION_REF }}
-          THEME: ${{ inputs.theme }}
         run: |
           node --test private-app/us-stocks/test-theme-screen-publication.js
           node private-app/us-stocks/publish-theme-screen.js private-data "$RUNNER_TEMP/theme-finviz.json" "$THEME"
@@ -85,18 +107,26 @@ jobs:
         env:
           US_FINVIZ_PERMISSION_REF: ${{ vars.US_FINVIZ_PERMISSION_REF }}
           US_GITHUB_DATA_TOKEN: ${{ secrets.US_GITHUB_DATA_TOKEN }}
-          THEME: ${{ inputs.theme }}
         run: |
           file="us-data/v1/themes/$THEME/finviz-refresh.json"
           node --input-type=module -e 'import fs from "node:fs";import {themeFinvizIndex} from "./private-app/us-stocks/theme-finviz.js";const [input,old,theme]=process.argv.slice(1);const s=JSON.parse(fs.readFileSync(input));if(!themeFinvizIndex(s,theme).size)throw Error("Consumer rejected snapshot");if(fs.existsSync(old)&&Date.parse(JSON.parse(fs.readFileSync(old)).collected_at)>Date.parse(s.collected_at))throw Error("Newer publication already exists");' "$RUNNER_TEMP/theme-finviz.json" "private-data/$file" "$THEME"
           cp "$RUNNER_TEMP/theme-finviz.json" "private-data/$file"
           git -C private-data add -- "$file"
-          test "$(git -C private-data diff --cached --name-only)" = "$file"
+          listings="us-data/v1/themes/$THEME/listing-recovery.json"
+          if test -f "private-data/$listings"; then git -C private-data add -- "$listings"; fi
+          while IFS= read -r changed; do [[ "$changed" == "$file" || "$changed" == "$listings" ]] || exit 1; done < <(git -C private-data diff --cached --name-only)
           git -C private-data -c user.name='EquiSight collector' -c user.email='actions@users.noreply.github.com' commit -m 'Publish selected US theme market snapshot'
           auth="$(printf 'x-access-token:%s' "$US_GITHUB_DATA_TOKEN" | base64 -w0)"
           echo "::add-mask::$auth"
           export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
           git -C private-data push origin HEAD:refs/heads/us-stock-data
+      - name: Verify published live result
+        env:
+          US_FINVIZ_PERMISSION_REF: ${{ vars.US_FINVIZ_PERMISSION_REF }}
+          US_FINNHUB_PERMISSION_REF: ${{ vars.US_FINNHUB_PERMISSION_REF }}
+        run: |
+          node --input-type=module -e 'import fs from "node:fs";import {publishedThemeRows} from "./private-app/us-stocks/theme-finviz.js";const s=JSON.parse(fs.readFileSync("private-data/us-data/v1/themes/"+process.env.THEME+"/finviz-refresh.json"));const rows=publishedThemeRows(s,process.env.THEME);if(!rows||s.request_id!==process.env.REQUEST_ID)throw Error("Published request not verified");const updated=new Set(s.records.map(r=>r.ticker));for(const row of rows){if(updated.has(row.ticker)&&!(row.identityVerified&&Number.isFinite(row.cmp)&&row.cmp>0))throw Error("Published price missing for "+row.ticker);}console.log("LIVE US REFRESH:",s.records.length,"/",s.total,"failed:",s.failed_tickers.join(",")||"none");if(process.env.GITHUB_EVENT_NAME==="push"&&s.failed_tickers.length)process.exitCode=1;'
       - name: Clean private files
         if: always()
         run: rm -rf private-app private-data "$RUNNER_TEMP/theme-roster.json" "$RUNNER_TEMP/theme-finviz.json"
+
