@@ -73,6 +73,14 @@ jobs:
           echo "::add-mask::$auth"
           export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
           python us_stocks/theme_finviz_refresh.py private-data "$RUNNER_TEMP/theme-roster.json" "$RUNNER_TEMP/theme-finviz.json" "$THEME" "$REQUEST_ID"
+      - name: Precompute and validate complete theme screen
+        env:
+          US_FINVIZ_PERMISSION_REF: ${{ vars.US_FINVIZ_PERMISSION_REF }}
+          US_FINNHUB_PERMISSION_REF: ${{ vars.US_FINNHUB_PERMISSION_REF }}
+          THEME: ${{ inputs.theme }}
+        run: |
+          node --test private-app/us-stocks/test-theme-screen-publication.js
+          node private-app/us-stocks/publish-theme-screen.js private-data "$RUNNER_TEMP/theme-finviz.json" "$THEME"
       - name: Validate and publish selected theme
         env:
           US_FINVIZ_PERMISSION_REF: ${{ vars.US_FINVIZ_PERMISSION_REF }}
