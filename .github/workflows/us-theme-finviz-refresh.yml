@@ -1,0 +1,94 @@
+name: US Screener - Selected theme market refresh
+run-name: US theme refresh ${{ inputs.theme }} ${{ inputs.request_id }}
+on:
+  workflow_dispatch:
+    inputs:
+      theme:
+        type: choice
+        options: [nasdaq100, quantum-computing, semiconductors, longevity]
+        required: true
+      request_id:
+        type: string
+        required: true
+permissions:
+  contents: read
+concurrency:
+  group: us-stocks-collection
+  cancel-in-progress: false
+jobs:
+  collect:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: us-private-collection
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/checkout@v4
+        with:
+          repository: IgnitedMinds-Team/stockanalysis
+          ref: main
+          token: ${{ secrets.US_APP_READ_TOKEN }}
+          persist-credentials: false
+          path: private-app
+      - uses: actions/checkout@v4
+        with:
+          repository: IgnitedMinds-Team/stockanalysis
+          ref: us-stock-data
+          token: ${{ secrets.US_APP_READ_TOKEN }}
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /us-data/v1/index.json
+            /us-data/v1/index/
+            /us-data/v1/market/
+            /us-data/v1/themes/
+          path: private-data
+      - name: Validate selected roster
+        env:
+          THEME: ${{ inputs.theme }}
+          REQUEST_ID: ${{ inputs.request_id }}
+        run: |
+          case "$THEME" in nasdaq100|quantum-computing|semiconductors|longevity) ;; *) exit 1 ;; esac
+          [[ "$REQUEST_ID" =~ ^[a-f0-9-]{36}$ ]]
+          node private-app/us-stocks/theme-refresh-roster.js private-data/us-data/v1 "$THEME" > "$RUNNER_TEMP/theme-roster.json"
+          python -m unittest discover -s us_stocks -p 'test_theme_finviz_refresh.py'
+      - name: Collect selected US companies
+        env:
+          FINVIZ_API_TOKEN: ${{ secrets.FINVIZ_API_TOKEN }}
+          US_FINVIZ_PERMISSION_REF: ${{ vars.US_FINVIZ_PERMISSION_REF }}
+          US_GITHUB_DATA_TOKEN: ${{ secrets.US_GITHUB_DATA_TOKEN }}
+          THEME: ${{ inputs.theme }}
+          REQUEST_ID: ${{ inputs.request_id }}
+        run: |
+          test -n "$US_GITHUB_DATA_TOKEN"
+          auth="$(printf 'x-access-token:%s' "$US_GITHUB_DATA_TOKEN" | base64 -w0)"
+          echo "::add-mask::$auth"
+          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
+          python us_stocks/theme_finviz_refresh.py private-data "$RUNNER_TEMP/theme-roster.json" "$RUNNER_TEMP/theme-finviz.json" "$THEME" "$REQUEST_ID"
+      - name: Validate and publish selected theme
+        env:
+          US_FINVIZ_PERMISSION_REF: ${{ vars.US_FINVIZ_PERMISSION_REF }}
+          US_GITHUB_DATA_TOKEN: ${{ secrets.US_GITHUB_DATA_TOKEN }}
+          THEME: ${{ inputs.theme }}
+        run: |
+          file="us-data/v1/themes/$THEME/finviz-refresh.json"
+          node --input-type=module -e 'import fs from "node:fs";import {themeFinvizIndex} from "./private-app/us-stocks/theme-finviz.js";const [input,old,theme]=process.argv.slice(1);const s=JSON.parse(fs.readFileSync(input));if(!themeFinvizIndex(s,theme).size)throw Error("Consumer rejected snapshot");if(fs.existsSync(old)&&Date.parse(JSON.parse(fs.readFileSync(old)).collected_at)>Date.parse(s.collected_at))throw Error("Newer publication already exists");' "$RUNNER_TEMP/theme-finviz.json" "private-data/$file" "$THEME"
+          cp "$RUNNER_TEMP/theme-finviz.json" "private-data/$file"
+          git -C private-data add -- "$file"
+          test "$(git -C private-data diff --cached --name-only)" = "$file"
+          git -C private-data -c user.name='EquiSight collector' -c user.email='actions@users.noreply.github.com' commit -m 'Publish selected US theme market snapshot'
+          auth="$(printf 'x-access-token:%s' "$US_GITHUB_DATA_TOKEN" | base64 -w0)"
+          echo "::add-mask::$auth"
+          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
+          git -C private-data push origin HEAD:refs/heads/us-stock-data
+      - name: Clean private files
+        if: always()
+        run: rm -rf private-app private-data "$RUNNER_TEMP/theme-roster.json" "$RUNNER_TEMP/theme-finviz.json"
