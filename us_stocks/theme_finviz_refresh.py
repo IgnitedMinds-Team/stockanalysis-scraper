@@ -56,7 +56,7 @@ def collect(roster, token, permission, theme, request_id, progress, load=fetch, 
             seen.add(ticker)
             identity = tickers[ticker]
             label = (raw["Exchange"] or "").strip().upper()
-            exchange = "NASDAQ" if label in {"NASDAQ","NASD"} else label
+            exchange = {"NASD":"NASDAQ","AMEX":"NYSE AMERICAN","NYSE MKT":"NYSE AMERICAN","NYSEAMERICAN":"NYSE AMERICAN","NYSE AMERICAN LLC":"NYSE AMERICAN"}.get(label,label)
             fields = {k:number(raw.get(header),scale) for k,(header,scale) in METRICS.items()}
             if not identity or exchange != identity["exchange"] or not fields["close"] or fields["close"] <= 0:
                 failed.append(ticker)
