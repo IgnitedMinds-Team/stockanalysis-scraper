@@ -69,6 +69,12 @@ jobs:
           if [[ -z "$request" ]]; then request="$(python -c 'import uuid; print(uuid.uuid4())')"; fi
           [[ "$request" =~ ^[a-f0-9-]{36}$ ]]
           echo "REQUEST_ID=$request" >> "$GITHUB_ENV"
+          # A recovery-code deployment validates the last partial roster, rather
+          # than re-requesting the companies that already succeeded.
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            prior="$(python -c 'import json,sys,datetime,pathlib; p=pathlib.Path("private-data/us-data/v1/themes/quantum-computing/finviz-refresh.json"); s=json.loads(p.read_text()) if p.is_file() else {}; age=(datetime.datetime.now(datetime.timezone.utc)-datetime.datetime.fromisoformat(s["collected_at"])).total_seconds() if s.get("collected_at") else 1e9; print(s["request_id"] if s.get("failed_tickers") and 0<=age<6*86400 else "")')"
+            if [[ "$prior" =~ ^[a-f0-9-]{36}$ ]]; then echo "RETRY_FROM=$prior" >> "$GITHUB_ENV"; fi
+          fi
       - name: Recover missing selected listings
         env:
           SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT || vars.SEC_USER_AGENT }}
