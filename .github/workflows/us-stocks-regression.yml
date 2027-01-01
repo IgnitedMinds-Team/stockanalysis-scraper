@@ -94,7 +94,7 @@ jobs:
           set -e
           npm install --prefix "$RUNNER_TEMP/us-excel-deps" --no-audit --no-fund --ignore-scripts exceljs@4.4.0
           export US_EXCELJS_PATH="$RUNNER_TEMP/us-excel-deps/node_modules/exceljs"
-          if node --test us-stocks/export.test.js > "$RUNNER_TEMP/us-excel.log" 2>&1; then
+          if node --test us-stocks/excel.test.js us-stocks/export.test.js > "$RUNNER_TEMP/us-excel.log" 2>&1; then
             echo "Excel generation and read-back passed."
           else
             echo "::error::Excel regression failed."
