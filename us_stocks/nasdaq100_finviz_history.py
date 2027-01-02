@@ -7,11 +7,13 @@ import os
 import re
 import sys
 import time
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from nasdaq100_finviz_elite import fetch_csv, make_snapshot, fetch
 from nasdaq100_guidance import roster
+from nasdaq100_market import collect_target_market
+import requests
 
 ENDPOINT = "https://elite.finviz.com/export/stock"
 FIELDS = ("Open", "High", "Low", "Close", "Volume")
@@ -52,18 +54,25 @@ def candle_history(payload, verified, reference, now):
             "verified_close": independent, "prices": prices}
 
 
-def main(root, approved, output):
+def main(root, approved, output, expected_session):
     root, approved, output = map(Path, (root, approved, output))
-    records = roster(root, json.loads(approved.read_text()))
-    market = json.loads((root / "market-verified.json").read_text())
+    approved_tickers = json.loads(approved.read_text())
+    records = roster(root, approved_tickers)
     reference = os.environ.get("US_FINVIZ_PERMISSION_REF", "").strip()
     token = os.environ.get("FINVIZ_API_TOKEN")
     if not reference or not token:
         raise ValueError("Market-data authorization is missing")
+    expected = date.fromisoformat(expected_session)
+    # Independently retrieve the current completed close just for this chart run.
+    # Never depend on, overwrite, or republish the financial market snapshot.
+    with requests.Session() as session:
+        market = collect_target_market(session, approved_tickers, today=expected + timedelta(days=1), require_complete=False)
+    if market["as_of"] != expected_session:
+        raise ValueError("Independent closing report has not reached the expected completed session")
     now = datetime.now(timezone.utc)
-    # Verify the listing, common-share identity and close using the existing screener validation.
+    # Verify the exact listed security and close using the existing screener validation.
     snapshot, _ = make_snapshot(fetch((r["identity"]["ticker"] for r in records), token),
-                                records, market, reference, now)
+                                records, market, reference, now, history_security_types=True)
     closes = {r["ticker"]: r["close"] for r in market["records"]
               if r["exchange"] == "NASDAQ" and r["as_of"] == snapshot["as_of"]}
     output.mkdir(parents=True, exist_ok=True)
@@ -80,7 +89,7 @@ def main(root, approved, output):
             successes.append(ticker)
         except (ValueError, KeyError, TypeError):
             failed.append(ticker)
-    print(json.dumps({"history_verified": len(successes), "history_failed": failed,
+    print(json.dumps({"history_verified": len(successes), "history_failed": failed, "not_verified": sorted(set(approved_tickers) - set(successes)),
                       "roster": len(records), "eligible": len(snapshot["records"]), "as_of": snapshot["as_of"]}))
     if not successes:
         raise ValueError("No verified daily history collected")
