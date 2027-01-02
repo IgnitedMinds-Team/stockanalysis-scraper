@@ -11,7 +11,7 @@ def symbols_sql(values):
         raise ValueError("Invalid roster symbols")
     return ",".join("'"+v+"'" for v in values)
 
-def collect_target_market(session,approved,today=None,query_fn=query):
+def collect_target_market(session,approved,today=None,query_fn=query,require_complete=True):
     today=today or datetime.now(timezone.utc).date()
     if len(approved)!=93:raise ValueError("Invalid roster size")
     symbols_sql(approved)
@@ -39,5 +39,5 @@ def collect_target_market(session,approved,today=None,query_fn=query):
             if t not in batch or t in seen or n<=0 or not start<=last<=d:raise ValueError("Invalid targeted split evidence")
             seen.add(t);total+=n;splits[t]=last.isoformat()
         if total!=int(summary[0]["n"]):raise ValueError("Incomplete targeted split evidence")
-    if set(records)!=set(approved):raise ValueError("Incomplete 93-stock quote session")
+    if not records or require_complete and set(records)!=set(approved):raise ValueError("Incomplete 93-stock quote session")
     return {"version":2,"source":SOURCE,"license":LICENSE,"as_of":d.isoformat(),"collected_at":datetime.now(timezone.utc).isoformat(),"split_checked":True,"split_coverage_start":start.isoformat(),"records":[{**records[t],"last_split":splits.get(t)} for t in sorted(records)]}
