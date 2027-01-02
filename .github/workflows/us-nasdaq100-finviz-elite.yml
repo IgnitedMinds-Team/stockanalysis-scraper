@@ -80,6 +80,9 @@ jobs:
           echo "::add-mask::$auth"
           export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
           git -C private-data push origin HEAD:refs/heads/us-stock-data
+      - name: Install independent closing-price client
+        if: inputs.history_only
+        run: pip install 'requests>=2.32,<3'
       - name: Collect verified daily chart history
         if: inputs.history_only
         env:
@@ -94,7 +97,10 @@ jobs:
           fi
           node --input-type=module -e 'import {NASDAQ100_MEMBERS} from "./private-app/us-stocks/nasdaq100.js";console.log(JSON.stringify(NASDAQ100_MEMBERS.map(([ticker])=>ticker)))' > "$RUNNER_TEMP/finviz-roster.json"
           python -m unittest discover -s us_stocks -p 'test_nasdaq100_finviz_history.py'
-          python us_stocks/nasdaq100_finviz_history.py private-data/us-data/v1/themes/nasdaq100 "$RUNNER_TEMP/finviz-roster.json" "$RUNNER_TEMP/finviz-history"
+          expected="$(node --input-type=module -e 'import {latestCompletedTradingDate} from "./private-app/us-stocks/swing-earnings.js";process.stdout.write(latestCompletedTradingDate())')"
+          echo "Expected completed US session: $expected"
+          echo "$expected" > "$RUNNER_TEMP/finviz-history-session.txt"
+          python us_stocks/nasdaq100_finviz_history.py private-data/us-data/v1/themes/nasdaq100 "$RUNNER_TEMP/finviz-roster.json" "$RUNNER_TEMP/finviz-history" "$expected"
       - name: Publish only verified daily chart history
         if: inputs.publish && inputs.history_only
         env:
@@ -112,6 +118,42 @@ jobs:
           echo "::add-mask::$auth"
           export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
           git -C private-data push origin HEAD:refs/heads/us-stock-data
+      - name: Verify published technical coverage
+        if: inputs.publish && inputs.history_only
+        env:
+          US_FINVIZ_PERMISSION_REF: ${{ vars.US_FINVIZ_PERMISSION_REF }}
+        run: |
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          import {NASDAQ100_MEMBERS} from './private-app/us-stocks/nasdaq100.js';
+          import {licensedHistory} from './private-app/us-stocks/licensed-history.js';
+          import {candidate,summarizeHistory} from './private-app/us-stocks/technical-summary.js';
+          import {candles} from './private-app/us-stocks/technical.js';
+          import {doltHistory} from './private-app/us-stocks/dolt-history.js';
+          const expected=fs.readFileSync(process.env.RUNNER_TEMP+'/finviz-history-session.txt','utf8').trim();
+          let benchmark=[];try{const q=await doltHistory('NASDAQ','QQQ',{benchmark:true,now:Date.parse(expected)+86400000});benchmark=candles(q?.prices);}catch{}
+          const missing=[],short=[],covered=[],evaluated=[],indicatorGaps=[];
+          const fields=['ema9','ema21','ema50','ema200','rsi','macd','adx','support','resistance','profile','weekly'];
+          for(const [ticker] of NASDAQ100_MEMBERS){
+            const path='private-data/us-data/v1/themes/nasdaq100/history/'+ticker+'.json';
+            let raw;try{raw=JSON.parse(fs.readFileSync(path,'utf8'));}catch{}
+            const h=licensedHistory(raw,'NASDAQ',ticker);
+            if(!h||raw.as_of!==expected){missing.push(ticker);continue;}
+            covered.push(ticker);if(h.prices.length<200)short.push({ticker,sessions:h.prices.length});
+            const model=candidate(h.prices,'NASDAQ',ticker,expected,{source:h.source});
+            // Audit the chart calculation; calendar and portfolio gates remain blocked
+            // until the live API obtains actual evidence.
+            const d=summarizeHistory(model,{expected,benchmark,earnings:null});
+            const available={ema9:d.ema?.[9],ema21:d.ema?.[21],ema50:d.ema?.[50],ema200:d.ema?.[200],rsi:d.rsi,macd:d.macd,adx:d.regime?.adx,support:d.support,resistance:d.resistance,profile:d.profile?.poc,weekly:d.weekly?.asOf};
+            const gaps=fields.filter(k=>k==='weekly'?!available[k]:!Number.isFinite(available[k]));
+            if(gaps.length)indicatorGaps.push({ticker,gaps,reason:d.reason??null});
+            evaluated.push({ticker,status:d.status,asOf:d.asOf,chartQualified:!!(d.bullish?.chartQualified||d.bearish?.chartQualified)});
+
+          }
+          console.log('TECHNICAL_COVERAGE '+JSON.stringify({expected,roster:NASDAQ100_MEMBERS.length,current:covered.length,fullHistory:covered.length-short.length,short,missing,evaluated:evaluated.length,chartEvaluated:evaluated.filter(x=>x.status!=='Unavailable').length,chartQualified:evaluated.filter(x=>x.chartQualified).length,benchmarkCurrent:benchmark.at(-1)?.date===expected,earningsContext:'Not queried in publication audit',indicatorGaps}));
+
+          if(missing.length)process.exitCode=1;
+          JS
       - name: Clean private files
         if: always()
-        run: rm -rf private-app private-data "$RUNNER_TEMP/finviz-roster.json" "$RUNNER_TEMP/finviz-market.json" "$RUNNER_TEMP/finviz-history"
+        run: rm -rf private-app private-data "$RUNNER_TEMP/finviz-roster.json" "$RUNNER_TEMP/finviz-market.json" "$RUNNER_TEMP/finviz-history" "$RUNNER_TEMP/finviz-history-session.txt"
