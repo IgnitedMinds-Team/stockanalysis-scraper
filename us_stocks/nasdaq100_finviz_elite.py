@@ -105,7 +105,7 @@ def sector_valuations(payload):
     return values
 
 
-def make_snapshot(payload, records, market, reference, now, sectors=None):
+def make_snapshot(payload, records, market, reference, now, sectors=None, history_security_types=False):
     if market.get("version") != 2 or market.get("split_checked") is not True:
         raise ValueError("Missing split-checked market snapshot")
     day = market["as_of"]
@@ -156,7 +156,10 @@ def make_snapshot(payload, records, market, reference, now, sectors=None):
             discrepancies["price_mismatch"] += 1
             continue
         name = quote.get("security_name", "")
-        if NON_COMMON.search(name) or not COMMON.search(name):
+        # A USD-listed depositary share has its own traded chart. Only history
+        # mode accepts it; financial/valuation eligibility remains unchanged.
+        depositary = history_security_types and bool(re.search(r"\b(?:ADR|ADS|American Depositary (?:Shares?|Receipts?))\b", name, re.I)) and not re.search(r"\b(?:preferred|warrants?|rights?|units?|notes?|fund|etf)\b", name, re.I)
+        if not depositary and (NON_COMMON.search(name) or not COMMON.search(name)):
             discrepancies["security_type"] += 1
             continue
         cik = int(evidence["cik"])
